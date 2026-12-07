@@ -21,6 +21,7 @@ import { SealStation, type Incoming } from "./components/SealStation";
 import { VaultList } from "./components/VaultList";
 import { OpenedModal } from "./components/OpenedModal";
 import { UnlockModal } from "./components/UnlockModal";
+import { About, REPORT_URL } from "./components/About";
 import { Reveal, ToastHost, type Toast, type ToastKind } from "./components/ui";
 import {
   IconCloud,
@@ -78,6 +79,20 @@ export default function App() {
   /** a password-locked PIN waiting for its password */
   const [locked, setLocked] = useState<{ pin: string; salt: string } | null>(null);
   const [shared, setShared] = useState<Incoming | null>(null);
+  const [about, setAbout] = useState(() => window.location.hash === "#/about");
+
+  useEffect(() => {
+    const sync = () => {
+      const on = window.location.hash === "#/about";
+      setAbout(on);
+      if (on) window.scrollTo(0, 0);
+      // Coming back from About, an anchor like #seal only exists after the next render.
+      else if (/^#[a-z]+$/.test(window.location.hash))
+        window.setTimeout(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView(), 50);
+    };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
 
   /* ------- arrived via the OS share sheet (installed app) ------- */
   useEffect(() => {
@@ -375,6 +390,11 @@ export default function App() {
         </div>
       </header>
 
+      {about ? (
+        <main className="relative z-10">
+          <About />
+        </main>
+      ) : (
       <main className="relative z-10">
         {/* ================= terminal ================= */}
         <section id="terminal" className="mx-auto max-w-6xl scroll-mt-20 px-4 pb-16 pt-10 sm:px-6 sm:pt-16">
@@ -565,6 +585,8 @@ export default function App() {
         </section>
       </main>
 
+      )}
+
       {/* ================= footer ================= */}
       <footer className="relative z-10 border-t border-line bg-pine/60">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-10 sm:flex-row sm:items-center sm:px-6">
@@ -584,13 +606,21 @@ export default function App() {
               TO FREE THIRD-PARTY RELAYS (TMPFILES / LITTERBOX) THAT CAN SEE THEM, PASSWORD OR NOT.
               DON'T DROP REAL SECRETS.
             </p>
+            <p className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+              <a href="#/about" className="text-sage underline-offset-4 hover:text-brass hover:underline">
+                About, terms and privacy
+              </a>
+              <a href={REPORT_URL} target="_blank" rel="noopener noreferrer" className="text-sage underline-offset-4 hover:text-brass hover:underline">
+                Report abuse
+              </a>
+            </p>
           </div>
           <a
             href="#terminal"
             className="flex items-center gap-2 rounded-lg border border-line px-4 py-2.5 font-mono text-[11px] font-semibold tracking-[0.16em] text-sage transition-colors hover:border-gold/50 hover:text-brass"
           >
             <IconShield width={14} height={14} />
-            BACK TO THE TERMINAL ↑
+            BACK TO THE TOP ↑
           </a>
         </div>
       </footer>

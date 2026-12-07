@@ -39,6 +39,7 @@ Drop something in, get a 6‑digit PIN. Whoever types the PIN on PinDrop opens i
 | **Programs refused** | Windows programs and scripts (`.exe`, `.bat`, `.ps1`, `.js` and similar) and files that start like a program are not uploaded |
 | **Paste** | Paste a file, screenshot, link or text anywhere on the page; a pasted 6‑digit PIN goes to the PIN box |
 | **Cancel** | An upload can be cancelled, and the browser asks before you leave the page mid‑upload |
+| **About and reporting** | An About, terms and privacy page (`#/about`) says what is stored and for how long; Report links open a GitHub issue |
 | **Web app manifest** | Includes a share target, so browsers that support installing web apps and the Web Share Target API can offer PinDrop in the share sheet |
 
 ---

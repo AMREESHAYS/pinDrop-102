@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { REPORT_URL } from "./About";
 import {
   BLOB_DOWNLOAD_MAX,
   dropFiles,
@@ -248,9 +249,17 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
           <div className="flex items-center gap-2.5 border-t border-ember/40 bg-ember/10 px-5 py-3">
             <IconFlame width={16} height={16} />
             <p className="font-mono text-[11px] font-semibold tracking-[0.14em] text-ember">
-              THAT WAS THE LAST OPEN — THE PIN IS DEAD. SAVE EVERYTHING BEFORE YOU CLOSE THIS.
+              THAT WAS THE LAST OPEN — THE PIN NO LONGER WORKS. SAVE EVERYTHING BEFORE YOU CLOSE THIS.
             </p>
           </div>
+        )}
+        {via === "cloud" && (
+          <p className="border-t border-line px-5 py-2.5 text-right text-xs text-sage">
+            Something illegal or harmful here?{" "}
+            <a href={REPORT_URL} target="_blank" rel="noopener noreferrer" className="text-brass underline underline-offset-2">
+              Report this drop
+            </a>
+          </p>
         )}
       </div>
     </div>
