@@ -84,7 +84,7 @@ export function UnlockModal({ pin, onUnlock, onClose }: Props) {
           {error}
         </p>
         <p className="font-mono text-[10px] leading-relaxed tracking-[0.08em] text-fern">
-          DECRYPTED ON THIS DEVICE. A WRONG PASSWORD DOESN'T BURN THE DROP, BUT IT COUNTS AS A WRONG GUESS.
+          DECRYPTED ON THIS DEVICE. A WRONG PASSWORD DOESN'T USE UP AN OPEN, BUT IT COUNTS AS A WRONG GUESS.
         </p>
         <button
           type="submit"

@@ -12,8 +12,6 @@ import {
   publishDrop,
   saveVault,
   unlockDrop,
-  timeAgo,
-  TYPE_LABEL,
   vaultSizeBytes,
   type Drop,
   type OpenVerdict,
@@ -23,7 +21,7 @@ import { SealStation, type Incoming } from "./components/SealStation";
 import { VaultList } from "./components/VaultList";
 import { OpenedModal } from "./components/OpenedModal";
 import { UnlockModal } from "./components/UnlockModal";
-import { CountUp, Reveal, ToastHost, type Toast, type ToastKind } from "./components/ui";
+import { Reveal, ToastHost, type Toast, type ToastKind } from "./components/ui";
 import {
   IconCloud,
   IconFlame,
@@ -37,27 +35,6 @@ import {
   IconVaultDoor,
   IconZap,
 } from "./components/icons";
-
-function useInView<T extends HTMLElement>() {
-  const ref = useRef<T | null>(null);
-  const [inView, setInView] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      (e) => {
-        if (e[0].isIntersecting) {
-          setInView(true);
-          io.disconnect();
-        }
-      },
-      { threshold: 0.3 }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  return { ref, inView };
-}
 
 /** Collect what sw.js stashed from the OS share sheet, once, then clear it. */
 async function takeShared(): Promise<Incoming | null> {
@@ -127,7 +104,7 @@ export default function App() {
   const persist = useCallback(
     (next: Drop[]): boolean => {
       if (!saveVault(next)) {
-        toast("error", "Vault storage is full on this device — shred an old drop and retry.");
+        toast("error", "This browser's storage is full — delete an old drop and try again.");
         return false;
       }
       setDrops(next);
@@ -166,7 +143,7 @@ export default function App() {
               ? "That inbox expired before you sent."
               : why.includes("429")
               ? "Too many attempts from this network — try again in a few minutes."
-              : "Couldn't deliver — the cloud vault is unreachable."
+              : "Couldn't deliver — can't reach PinDrop. Check your connection."
           );
           return null;
         }
@@ -197,13 +174,13 @@ export default function App() {
           "error",
           String(e).includes("429")
             ? "Too many attempts from this network — nothing was sent. Try again in a few minutes."
-            : "Couldn't reach the cloud vault — nothing was sent. Check your connection and press Seal again."
+            : "Couldn't reach PinDrop — nothing was sent. Check your connection and press Send again."
         );
         return null;
       }
       if (!persist([drop, ...dropsRef.current])) return null;
       setSealed(drop);
-      toast("success", `Sealed & published. PIN ${drop.pin} now works on any device.`);
+      toast("success", `Sent. PIN ${drop.pin} now works on any device.`);
       return drop;
     },
     [inboxTarget, persist, toast]
@@ -218,7 +195,7 @@ export default function App() {
         if (isExpired(local)) {
           persist(drops.filter((d) => d.id !== local.id));
           void destroyDrop(local);
-          toast("info", "That drop expired and was shredded.");
+          toast("info", "That drop expired and was deleted.");
           return { status: "expired" };
         }
         if (local.type === "inbox") {
@@ -236,7 +213,7 @@ export default function App() {
       if (res === "limited") return { status: "limited" };
       if (res === "filled") return { status: "filled" };
       if (res === "expired") {
-        toast("info", "That drop expired and was shredded from the cloud vault.");
+        toast("info", "That drop has expired.");
         return { status: "expired" };
       }
       if ("needsPassword" in res) {
@@ -245,7 +222,7 @@ export default function App() {
       }
       if ("inbox" in res) {
         setInboxTarget(res.inbox);
-        toast("info", `PIN ••${pin.slice(-4)} is an inbox — whatever you seal next goes straight to its owner.`);
+        toast("info", `PIN ••${pin.slice(-4)} is an inbox — whatever you send next goes straight to its owner.`);
         document.getElementById("seal")?.scrollIntoView({ behavior: "smooth" });
         return { status: "inbox", title: res.inbox.title };
       }
@@ -266,10 +243,10 @@ export default function App() {
       }
       if (typeof res === "object" && "needsPassword" in res) return "Wrong password — that counted as a wrong guess.";
       if (res === "limited") return "Too many wrong tries from this network — wait 10 minutes.";
-      if (res === "offline") return "Can't reach the cloud vault — check your connection.";
+      if (res === "offline") return "Can't reach PinDrop — check your connection.";
       if (res === "corrupt") return "The password was right but the drop is damaged — it can't be decrypted.";
       setLocked(null);
-      toast("info", "That drop is gone — burned, expired or shredded.");
+      toast("info", "That drop is gone — opened already, expired or deleted.");
       return null;
     },
     [locked, toast]
@@ -280,12 +257,12 @@ export default function App() {
       const target = dropsRef.current.find((d) => d.id === id);
       // Keep the owner token until the vault confirms, or a failed shred leaves a live drop nobody can kill.
       if (target && !(await destroyDrop(target))) {
-        toast("error", "Couldn't shred it — the cloud vault didn't answer. Try again.");
+        toast("error", "Couldn't delete it — PinDrop didn't answer. Try again.");
         return;
       }
       persist(dropsRef.current.filter((d) => d.id !== id));
       if (sealed?.id === id) setSealed(null);
-      toast("info", "Drop shredded — its PIN is dead everywhere.");
+      toast("info", "Drop deleted — its PIN no longer works anywhere.");
     },
     [persist, sealed, toast]
   );
@@ -308,13 +285,13 @@ export default function App() {
           if (st === "offline") continue;
           if (st === "gone") {
             next = next.filter((x) => x.id !== d.id);
-            toast("info", `Drop ••${d.pin.slice(-4)} is gone from the cloud vault — burned, limit reached or expired.`);
+            toast("info", `Drop ••${d.pin.slice(-4)} is gone — open limit reached, expired or deleted.`);
           } else if (d.type === "inbox") {
             if (!st.filled) continue;
             const arrived = await openOwnInbox(d);
             if (!arrived) continue;
             next = next.map((x) => (x.id === d.id ? arrived : x));
-            toast("success", `Something arrived in your inbox ••${d.pin.slice(-4)} — open it from your vault.`);
+            toast("success", `Something arrived in your inbox ••${d.pin.slice(-4)} — open it under Your drops.`);
           } else if (st.opens !== d.opens) {
             next = next.map((x) => (x.id === d.id ? { ...x, opens: st.opens, expiresAt: st.expiresAt } : x));
             toast("success", `Drop ••${d.pin.slice(-4)} was opened (${st.opens}×).`);
@@ -351,10 +328,7 @@ export default function App() {
     [attemptOpen, toast]
   );
 
-  const totalOpens = drops.reduce((s, d) => s + d.opens, 0);
   const sizeKb = (vaultSizeBytes(drops) / 1024).toFixed(1);
-  const stats = useInView<HTMLDivElement>();
-  const tickerItems = drops.slice(0, 8);
 
   return (
     <div className="app-shell relative font-body text-fog">
@@ -388,10 +362,10 @@ export default function App() {
             </span>
           </a>
           <nav className="hidden items-center gap-1 font-mono text-[11px] font-semibold tracking-[0.16em] text-sage sm:flex">
-            <a href="#terminal" className="rounded-md px-3 py-2 transition-colors hover:bg-moss hover:text-brass">TERMINAL</a>
-            <a href="#seal" className="rounded-md px-3 py-2 transition-colors hover:bg-moss hover:text-brass">SEAL</a>
+            <a href="#terminal" className="rounded-md px-3 py-2 transition-colors hover:bg-moss hover:text-brass">OPEN</a>
+            <a href="#seal" className="rounded-md px-3 py-2 transition-colors hover:bg-moss hover:text-brass">SEND</a>
             <a href="#vault" className="rounded-md px-3 py-2 transition-colors hover:bg-moss hover:text-brass">
-              VAULT{drops.length > 0 && <span className="ml-1.5 rounded-full bg-gold/20 px-1.5 py-0.5 text-[10px] text-brass">{drops.length}</span>}
+              YOUR DROPS{drops.length > 0 && <span className="ml-1.5 rounded-full bg-gold/20 px-1.5 py-0.5 text-[10px] text-brass">{drops.length}</span>}
             </a>
           </nav>
           <span className="hidden items-center gap-1.5 rounded-full border border-mint/30 bg-mint/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-mint md:flex">
@@ -410,87 +384,52 @@ export default function App() {
               <Reveal>
                 <p className="flex items-center gap-2.5 font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">
                   <IconTerminal width={15} height={15} />
-                  PINDROP // PEER-TO-PIN VAULT
+                  PINDROP // SEND WITH A 6-DIGIT PIN
                 </p>
                 <h1 className="mt-4 font-display text-[2.6rem] font-extrabold leading-[1.02] tracking-tight sm:text-6xl lg:text-[4.2rem]">
-                  Seal anything.
+                  Send anything.
                   <br />
                   Share <span className="text-outline-gold">six digits.</span>
                 </h1>
               </Reveal>
               <Reveal delay={120}>
                 <p className="mt-5 max-w-[54ch] text-base leading-relaxed text-sage sm:text-lg">
-                  Notes, links, and batches of files — drop them in and get a <strong className="font-semibold text-fog">6-digit PIN</strong>. Anyone,
-                  anywhere can punch the digits into this terminal and the drop pops open. Every drop self-destructs, can burn
-                  on first open, and wrong guesses get locked out.
+                  Notes, links and files — put them in and get a <strong className="font-semibold text-fog">6-digit PIN</strong>. Whoever
+                  types that PIN on PinDrop, on any device, gets them. No account needed. Every drop expires within 7 days, can be
+                  limited to one open, and wrong guesses get locked out.
                 </p>
               </Reveal>
 
               <Reveal delay={200}>
-                <div ref={stats.ref} className="mt-8 flex flex-wrap gap-x-10 gap-y-5">
-                  <div>
-                    <p className="font-mono text-3xl font-bold text-brass sm:text-4xl">
-                      <CountUp target={drops.length} started={stats.inView} />
-                    </p>
-                    <p className="mt-1 font-mono text-[10px] font-semibold tracking-[0.2em] text-fern">DROPS IN VAULT</p>
-                  </div>
-                  <div>
-                    <p className="font-mono text-3xl font-bold text-brass sm:text-4xl">
-                      <CountUp target={totalOpens} started={stats.inView} />
-                    </p>
-                    <p className="mt-1 font-mono text-[10px] font-semibold tracking-[0.2em] text-fern">TIMES UNLOCKED</p>
-                  </div>
-                  <div>
-                    <p className="font-mono text-3xl font-bold text-brass sm:text-4xl">
-                      {sizeKb}
-                      <span className="text-lg">KB</span>
-                    </p>
-                    <p className="mt-1 font-mono text-[10px] font-semibold tracking-[0.2em] text-fern">LOCAL FOOTPRINT</p>
-                  </div>
-                </div>
-              </Reveal>
-
-              {/* activity ticker */}
-              <Reveal delay={280}>
-                <div className="mt-9 overflow-hidden rounded-lg border border-line bg-pine/70">
-                  <div className="flex items-center">
-                    <span className="z-10 flex shrink-0 items-center gap-2 border-r border-line bg-moss px-4 py-2.5 font-mono text-[10px] font-bold tracking-[0.2em] text-gold">
-                      <span className="h-1.5 w-1.5 animate-glowpulse rounded-full bg-gold" />
-                      YOUR DROPS
-                    </span>
-                    <div className="relative flex-1 overflow-hidden">
-                      {tickerItems.length === 0 ? (
-                        <p className="px-4 py-2.5 font-mono text-[11px] tracking-[0.14em] text-fern">
-                          QUIET SO FAR — SEAL YOUR FIRST DROP ↓
-                        </p>
-                      ) : (
-                        <div className="animate-ticker flex w-max items-center whitespace-nowrap">
-                          {[...tickerItems, ...tickerItems].map((d, i) => (
-                            <span key={i} className="flex items-center px-5 py-2.5 font-mono text-[11px] tracking-[0.1em] text-sage">
-                              <span className="text-gold">▸</span>
-                              <span className="ml-2 font-semibold text-fog">{TYPE_LABEL[d.type].toUpperCase()}</span>
-                              <span className="ml-2 max-w-[16ch] truncate">“{d.title}”</span>
-                              <span className="ml-2 text-brass">••{d.pin.slice(-4)}</span>
-                              <span className="ml-2 text-fern">{timeAgo(d.createdAt)}</span>
-                              <span className="ml-5 text-line">|</span>
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                <div className="mt-8 grid gap-3 sm:max-w-md sm:grid-cols-2">
+                  <a
+                    href="#seal"
+                    className="flex items-center justify-center gap-2.5 rounded-xl bg-gold px-5 py-4 font-display text-lg font-extrabold text-ink shadow-[0_10px_30px_-10px_rgba(233,180,76,0.55)] transition-transform hover:-translate-y-0.5"
+                  >
+                    <IconLock width={20} height={20} /> Send something
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document.getElementById("pin-input")?.focus({ preventScroll: true });
+                      document.getElementById("open")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
+                    className="flex items-center justify-center gap-2.5 rounded-xl border border-gold/60 bg-gold/10 px-5 py-4 font-display text-lg font-extrabold text-brass transition-transform hover:-translate-y-0.5"
+                  >
+                    <IconKey width={20} height={20} /> I have a PIN
+                  </button>
                 </div>
               </Reveal>
             </div>
 
             <Reveal delay={160} className="lg:sticky lg:top-24">
+              <div id="open" className="scroll-mt-20" />
               <Keypad onAttempt={attemptOpen} autoPin={autoPin} autoNonce={autoNonce} />
               <p className="mt-4 flex items-start gap-2.5 px-2 text-sm leading-relaxed text-sage">
                 <span className="mt-0.5 shrink-0 text-gold">
                   <IconKey width={16} height={16} />
                 </span>
-                Got digits from someone? Punch them in — it unlocks on the sixth press. The terminal checks this
-                browser's shelf first, then the cloud vault.
+                Got a PIN from someone? Type it here. A share link or QR code fills it in for you — then tap Open.
               </p>
             </Reveal>
           </div>
@@ -500,14 +439,14 @@ export default function App() {
         <section id="seal" className="mx-auto max-w-6xl scroll-mt-20 px-4 py-16 sm:px-6">
           <Reveal className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div>
-              <p className="font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">01 · SEAL</p>
+              <p className="font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">SEND</p>
               <h2 className="mt-2 font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
-                Drop something in
+                Send something
               </h2>
             </div>
             <p className="max-w-[40ch] text-sm leading-relaxed text-sage">
-              Pick a payload, set a fuse if you want, hit seal. Files ride the anonymous relays one
-              after another; the PIN lands on your receipt instantly.
+              Pick what to send, choose when it expires and how many times it can be opened, then press
+              Send. You get a PIN to give to the other person.
             </p>
           </Reveal>
           <Reveal delay={120}>
@@ -529,10 +468,10 @@ export default function App() {
           <Reveal className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="flex items-center gap-2 font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">
-                <IconVaultDoor width={15} height={15} /> 02 · YOUR VAULT
+                <IconVaultDoor width={15} height={15} /> YOUR DROPS
               </p>
               <h2 className="mt-2 font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
-                Everything you've sealed
+                What you've sent from this browser
               </h2>
             </div>
             <span className="rounded-full border border-line bg-pine px-4 py-2 font-mono text-[11px] font-semibold tracking-[0.16em] text-sage">
@@ -545,9 +484,9 @@ export default function App() {
         {/* ================= how it works ================= */}
         <section className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
           <Reveal className="mb-10">
-            <p className="font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">THE WHOLE TRICK</p>
+            <p className="font-mono text-[11px] font-semibold tracking-[0.28em] text-gold">HOW IT WORKS</p>
             <h2 className="mt-2 max-w-[26ch] font-display text-3xl font-extrabold tracking-tight sm:text-5xl">
-              Three moves, any distance
+              Three steps, any distance
             </h2>
           </Reveal>
           <div className="divide-y divide-line border-y border-line">
@@ -555,22 +494,22 @@ export default function App() {
               {
                 n: "01",
                 icon: <IconLock width={22} height={22} />,
-                title: "Seal it",
-                body: "Paste a note, a link, or drop in a whole batch of files. PinDrop mints a random 6-digit PIN, uploads the files, and publishes the drop to the cloud vault under that PIN. Pick a fuse (1 hour to 7 days) and how many opens it allows — one means it burns on first read.",
+                title: "Send it",
+                body: "Write a note, paste a link, or add files. PinDrop picks a random 6-digit PIN, uploads the files to a free file host, and saves the drop under that PIN. You choose when it expires (1 hour to 7 days) and how many times it can be opened — once means the PIN stops working after the first open.",
                 offset: "lg:pl-0",
               },
               {
                 n: "02",
                 icon: <IconShare width={22} height={22} />,
                 title: "Share the digits",
-                body: "Say them, text them, write them on a napkin. Six digits are the whole handover — every PinDrop reads the same vault, so nothing has to be set up on the other end. The drop itself never travels with the PIN.",
+                body: "Say them, text them, write them on a napkin, or send the share link or QR code. Nothing has to be set up on the other end.",
                 offset: "lg:pl-16",
               },
               {
                 n: "03",
                 icon: <IconUnlock width={22} height={22} />,
-                title: "Anyone opens it",
-                body: "They visit PinDrop, type six digits, and the terminal fetches the drop from the cloud vault — same city or across the planet. Copy the note, open the link, download every file. Wrong PIN? The machine shakes it off and waits.",
+                title: "They open it",
+                body: "They go to PinDrop, type the six digits, and get the note, the link or the files — on any device, anywhere. A wrong PIN just shows an error; too many wrong PINs from one network get locked out for a while.",
                 offset: "lg:pl-32",
               },
             ].map((row, i) => (
@@ -600,18 +539,18 @@ export default function App() {
             {[
               {
                 icon: <IconZap width={18} height={18} />,
-                t: "Fast by design",
-                b: "No accounts, no sign-up forms, no waiting rooms. Opening a drop is one lookup against the vault.",
+                t: "No account",
+                b: "Nothing to sign up for on either end. Drops you send are remembered in this browser, so you can check on them or delete them.",
               },
               {
                 icon: <IconCloud width={18} height={18} />,
-                t: "Here + anywhere",
-                b: "A local shelf keeps your drops instant on this device, while the public vault keyed by PIN lets any browser anywhere pull the drop — no vault address to share, just the six digits.",
+                t: "Any device",
+                b: "The PIN works in any browser, on any phone or computer. No app to install.",
               },
               {
                 icon: <IconFlame width={18} height={18} />,
-                t: "Fuses & burns",
-                b: "Every drop has a fuse, and an open limit if you want one. Both are enforced by the vault itself, so skipping this page doesn't keep a burned drop alive.",
+                t: "Expiry and open limits",
+                b: "Every drop expires, and you can limit how many times it opens. PinDrop's server counts the opens, so they can't be skipped by changing the page.",
               },
             ].map((c, i) => (
               <Reveal key={c.t} delay={i * 110} as="article">

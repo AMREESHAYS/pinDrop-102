@@ -19,8 +19,8 @@ interface Props {
 }
 
 const RELAY_LABEL: Record<FileMeta["host"], string> = {
-  tmpfiles: "tmpfiles relay",
-  litterbox: "litterbox relay",
+  tmpfiles: "tmpfiles.org (third-party file host)",
+  litterbox: "litterbox.catbox.moe (third-party file host)",
 };
 
 function normalizeLink(l: string): string {
@@ -130,7 +130,7 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
             <div className="min-w-0">
               <p className="font-mono text-[10px] font-bold tracking-[0.24em] text-mint">
                 UNLOCKED · PIN {drop.pin}
-                {via === "cloud" && <span className="ml-2 rounded bg-gold/15 px-1.5 py-0.5 text-[9px] text-brass">FROM CLOUD</span>}
+                {via === "cloud" && <span className="ml-2 rounded bg-gold/15 px-1.5 py-0.5 text-[9px] text-brass">ONLINE</span>}
                 {via === "local" && <span className="ml-2 rounded bg-mint/15 px-1.5 py-0.5 text-[9px] text-mint">YOUR PREVIEW · NOT COUNTED</span>}
               </p>
               <h3 className="truncate font-display text-lg font-bold text-fog">{drop.title}</h3>

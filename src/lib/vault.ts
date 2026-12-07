@@ -400,10 +400,13 @@ function xhrUpload(
   url: string,
   form: FormData,
   onBytes?: ByteProgress,
-  timeoutMs = 0
+  timeoutMs = 0,
+  signal?: AbortSignal
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error("cancelled"));
     const xhr = new XMLHttpRequest();
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.open("POST", url);
     xhr.timeout = timeoutMs; // 0 = no timeout; big files take as long as they take
     // ...but a relay that stops taking bytes (or never answers) must not hang the seal button forever.
@@ -430,12 +433,12 @@ function xhrUpload(
 }
 
 /** tmpfiles.org: ≤100MB, 48h, but hands back a direct link. */
-async function uploadToTmpfiles(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
+async function uploadToTmpfiles(file: File, onBytes?: ByteProgress, signal?: AbortSignal): Promise<FileMeta> {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("expire", "172800");
   const json = JSON.parse(
-    await xhrUpload("https://tmpfiles.org/api/v1/upload", fd, onBytes, 300000)
+    await xhrUpload("https://tmpfiles.org/api/v1/upload", fd, onBytes, 300000, signal)
   ) as { status?: string; data?: { url?: string } };
   const url = json?.data?.url;
   if (json?.status !== "success" || !url) throw new Error("tmpfiles");
@@ -449,13 +452,13 @@ async function uploadToTmpfiles(file: File, onBytes?: ByteProgress): Promise<Fil
 }
 
 /** litterbox: ≤1GB, 72h, direct link. Middle ground when tmpfiles refuses. */
-async function uploadToLitterbox(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
+async function uploadToLitterbox(file: File, onBytes?: ByteProgress, signal?: AbortSignal): Promise<FileMeta> {
   const fd = new FormData();
   fd.append("reqtype", "fileupload");
   fd.append("time", "72h");
   fd.append("fileToUpload", file);
   const url = (
-    await xhrUpload("https://litterbox.catbox.moe/resources/internals/api.php", fd, onBytes)
+    await xhrUpload("https://litterbox.catbox.moe/resources/internals/api.php", fd, onBytes, 0, signal)
   ).trim();
   if (!/^https:\/\//.test(url)) throw new Error("litterbox");
   return { name: file.name, mime: file.type, size: file.size, fileUrl: url, host: "litterbox" };
@@ -466,15 +469,16 @@ async function uploadToLitterbox(file: File, onBytes?: ByteProgress): Promise<Fi
  * served receivers redirecting ads and fake "run this in CMD" prompts.
  * That caps a file at litterbox's 1 GB.
  */
-export async function uploadFile(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
+export async function uploadFile(file: File, onBytes?: ByteProgress, signal?: AbortSignal): Promise<FileMeta> {
   if (BLOCKED_EXT.test(file.name) || isProgram(new Uint8Array(await file.slice(0, 4).arrayBuffer())))
     throw new Error("blocked-type");
   const chain = file.size <= SMALL_FILE_MAX ? [uploadToTmpfiles, uploadToLitterbox] : [uploadToLitterbox];
   let lastError: unknown;
   for (const relay of chain) {
     try {
-      return await relay(file, onBytes);
+      return await relay(file, onBytes, signal);
     } catch (e) {
+      if (signal?.aborted) throw new Error("cancelled");
       lastError = e;
     }
   }
@@ -497,7 +501,8 @@ export interface BatchProgress {
 
 export async function uploadFiles(
   files: File[],
-  onProgress?: (p: BatchProgress) => void
+  onProgress?: (p: BatchProgress) => void,
+  signal?: AbortSignal
 ): Promise<{ uploaded: FileMeta[]; failed: string[] }> {
   const uploaded: FileMeta[] = [];
   const failed: string[] = [];
@@ -506,11 +511,14 @@ export async function uploadFiles(
     onProgress?.({ done: i, total: files.length, name: f.name, sent: 0, bytes: f.size });
     try {
       uploaded.push(
-        await uploadFile(f, (sent, bytes) =>
-          onProgress?.({ done: i, total: files.length, name: f.name, sent, bytes })
+        await uploadFile(
+          f,
+          (sent, bytes) => onProgress?.({ done: i, total: files.length, name: f.name, sent, bytes }),
+          signal
         )
       );
     } catch {
+      if (signal?.aborted) throw new Error("cancelled");
       failed.push(f.name);
     }
   }
@@ -523,6 +531,12 @@ export async function uploadFiles(
 const base = () => window.location.origin + window.location.pathname;
 
 export const buildShareLink = (d: Drop): string => `${base()}#/d/${d.pin}`;
+
+/** A pasted 6-digit PIN ("123456", "123 456", "123-456"), or null. */
+export function pinFromText(text: string): string | null {
+  const m = text.trim().match(/^(\d{3})[ -]?(\d{3})$/);
+  return m ? m[1] + m[2] : null;
+}
 
 /** The PIN a share link carries: #/d/<pin>, or the old #/r/<bucket>/<pin>. */
 export function parseHash(hash: string): string | null {

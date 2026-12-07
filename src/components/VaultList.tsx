@@ -101,7 +101,7 @@ function DropCard({
         </div>
         {drop.remote ? (
           <span className="flex shrink-0 items-center gap-1 rounded-full border border-mint/30 bg-mint/10 px-2 py-1 font-mono text-[9px] font-bold tracking-[0.14em] text-mint">
-            <IconCloud width={11} height={11} /> CLOUD
+            <IconCloud width={11} height={11} /> ONLINE
           </span>
         ) : (
           <span className="shrink-0 rounded-full border border-gold/30 bg-gold/10 px-2 py-1 font-mono text-[9px] font-bold tracking-[0.14em] text-brass">
@@ -128,7 +128,7 @@ function DropCard({
         <span className="ml-auto flex flex-wrap items-center gap-2 font-mono text-[10px] font-semibold tracking-wider">
           {drop.burnAfterRead && (
             <span className="flex items-center gap-1 rounded-full border border-ember/40 bg-ember/10 px-2 py-1 text-ember">
-              <IconFlame width={10} height={10} /> BURN
+              <IconFlame width={10} height={10} /> ONE OPEN
             </span>
           )}
           {expired ? (
@@ -142,7 +142,7 @@ function DropCard({
               ⏳ {expiryLabel(drop)}
             </span>
           ) : (
-            <span className="rounded-full border border-line px-2 py-1 text-fern">∞ NO FUSE</span>
+            <span className="rounded-full border border-line px-2 py-1 text-fern">NO EXPIRY</span>
           )}
         </span>
       </div>
@@ -166,7 +166,7 @@ function DropCard({
                 onClick={() => onDelete(drop.id)}
                 className="rounded-md bg-ember px-2.5 py-1.5 font-mono text-[11px] font-bold text-ink"
               >
-                SHRED?
+                DELETE?
               </button>
               <button
                 type="button"
@@ -180,7 +180,7 @@ function DropCard({
             <button
               type="button"
               onClick={() => setConfirm(true)}
-              aria-label="Shred drop"
+              aria-label="Delete drop"
               className="rounded-md border border-line p-1.5 text-sage transition-colors hover:border-ember/60 hover:text-ember"
             >
               <IconTrash width={13} height={13} />
@@ -199,10 +199,10 @@ export function VaultList({ drops, onOpen, onDelete }: Props) {
         <span className="text-fern">
           <IconKey width={34} height={34} />
         </span>
-        <p className="mt-4 font-mono text-xs font-bold tracking-[0.24em] text-sage">VAULT EMPTY</p>
+        <p className="mt-4 font-mono text-xs font-bold tracking-[0.24em] text-sage">NOTHING HERE YET</p>
         <p className="mt-2 max-w-[38ch] text-sm leading-relaxed text-fern">
-          Nothing sealed yet. Drop a note, link or file into the Seal Station and your first PIN
-          will land here.
+          Nothing sent from this browser yet. Send a note, link or file and its PIN will show up
+          here.
         </p>
       </div>
     );

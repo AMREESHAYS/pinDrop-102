@@ -8,6 +8,7 @@ import {
   type BatchProgress,
   generatePin,
   NOTE_MAX,
+  pinFromText,
   totalBytes,
   uid,
   uploadFiles,
@@ -17,7 +18,7 @@ import {
 } from "../lib/vault";
 import { PASSWORD_MIN } from "../lib/lock";
 import { CopyButton, QrCode } from "./ui";
-import { IconDownload, IconFile, IconFlame, IconLink, IconNote, IconUpload, IconX } from "./icons";
+import { IconDownload, IconFile, IconFlame, IconLink, IconNote, IconShare, IconUpload, IconX } from "./icons";
 
 const TABS: { type: DropType; label: string; icon: (p: { width: number; height: number }) => ReactNode }[] = [
   { type: "note", label: "Note", icon: (p) => <IconNote {...p} /> },
@@ -34,10 +35,10 @@ const EXPIRY_OPTIONS = [
 
 /** 1 is burn-after-read; null is no limit (the fuse still applies). */
 const OPEN_OPTIONS: { label: string; n: number | null }[] = [
-  { label: "1 · BURN", n: 1 },
+  { label: "ONCE", n: 1 },
   { label: "5", n: 5 },
   { label: "25", n: 25 },
-  { label: "∞", n: null },
+  { label: "NO LIMIT", n: null },
 ];
 
 type Phase = "idle" | "uploading" | "sealing";
@@ -83,8 +84,26 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState<BatchProgress>(NO_PROGRESS);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const receipt = useRef<HTMLDivElement | null>(null);
 
   const busy = phase !== "idle";
+
+  // Leaving mid-upload loses the upload and sends nothing: ask first.
+  useEffect(() => {
+    if (!busy) return;
+    const stay = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", stay);
+    return () => window.removeEventListener("beforeunload", stay);
+  }, [busy]);
+
+  // On a phone the receipt sits below the form: bring the new PIN into view.
+  useEffect(() => {
+    const el = receipt.current;
+    if (!sealed || !el) return;
+    const { top, bottom } = el.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [sealed?.id]);
   const noteCount = note.length;
 
   const filesSize = useMemo(() => totalBytes(files), [files]);
@@ -151,6 +170,8 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
       const typing = !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
       // Text pasted into a field is the field's business; files are always ours.
       if (!files.length && typing) return;
+      // A lone PIN is for the keypad, which listens for it too.
+      if (!files.length && pinFromText(e.clipboardData.getData("text"))) return;
       e.preventDefault();
       takeInRef.current({ files, text: e.clipboardData.getData("text") });
     };
@@ -183,14 +204,27 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
     if (tab === "file" && files.length) {
       setPhase("uploading");
       setProgress({ done: 0, total: files.length, name: files[0].name, sent: 0, bytes: files[0].size });
-      const { uploaded, failed } = await uploadFiles(files, setProgress);
+      const ac = new AbortController();
+      abort.current = ac;
+      let result: Awaited<ReturnType<typeof uploadFiles>>;
+      try {
+        result = await uploadFiles(files, setProgress, ac.signal);
+      } catch {
+        onError("Upload cancelled. No PIN was created.");
+        setPhase("idle");
+        setProgress(NO_PROGRESS);
+        return;
+      } finally {
+        abort.current = null;
+      }
+      const { uploaded, failed } = result;
       if (uploaded.length === 0) {
-        onError("Both file relays refused the upload — check your connection and try again.");
+        onError("Both file hosts refused the upload — check your connection and try again.");
         setPhase("idle");
         return;
       }
       if (failed.length) {
-        onError(`Sealed without ${failed.length} file${failed.length === 1 ? "" : "s"} the relays refused: ${failed.join(", ")}`);
+        onError(`Sent without ${failed.length} file${failed.length === 1 ? "" : "s"} the file hosts refused: ${failed.join(", ")}`);
       }
       relayed = uploaded;
     }
@@ -202,14 +236,14 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
       title:
         title.trim() ||
         (tab === "note"
-          ? "Sealed note"
+          ? "Note"
           : tab === "link"
           ? "Shared link"
           : tab === "inbox"
           ? "Inbox"
           : relayed && relayed.length > 1
           ? `${relayed.length} files`
-          : relayed?.[0]?.name || "Sealed file"),
+          : relayed?.[0]?.name || "File"),
       createdAt: Date.now(),
       expiresAt: Date.now() + expiry,
       burnAfterRead: burn || undefined,
@@ -252,7 +286,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               SENDING INTO INBOX ••{inboxTarget.pin.slice(-4)}
               {inboxTarget.title ? ` · “${inboxTarget.title}”` : ""}
               <br />
-              <span className="text-sage">WHAT YOU SEAL GOES TO ITS OWNER ONLY. ONE DELIVERY PER INBOX.</span>
+              <span className="text-sage">WHAT YOU SEND GOES TO ITS OWNER ONLY. ONE DELIVERY PER INBOX.</span>
             </p>
             <button
               type="button"
@@ -301,7 +335,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           {tab === "inbox" && (
             <p className="rounded-lg border border-dashed border-line bg-ink/40 p-4 text-sm leading-relaxed text-sage">
               Need something from someone? Open an inbox and give them the PIN. They type it on any PinDrop,
-              seal a note, link or files, and it lands here. Once it's filled, PinDrop shows it only to you,
+              send a note, link or files, and it lands here. Once it's filled, PinDrop shows it only to you,
               not to anyone else who learns the PIN. One delivery per inbox.
             </p>
           )}
@@ -312,7 +346,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                 onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
                 disabled={busy}
                 rows={7}
-                placeholder="Paste the secret, the note, the snippet… anything you want handed over."
+                placeholder="Type or paste a note: an address, a list, a code snippet…"
                 className="w-full resize-y rounded-lg border border-line bg-ink/60 px-3.5 py-3 text-sm leading-relaxed text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
               />
               <p className={`mt-1 text-right font-mono text-[10px] tracking-wider ${noteCount > NOTE_MAX - 500 ? "text-gold" : "text-fern"}`}>
@@ -325,7 +359,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               value={link}
               onChange={(e) => setLink(e.target.value)}
               disabled={busy}
-              placeholder="https://anything.example/secret-doc"
+              placeholder="https://example.com/the-page"
               className="w-full rounded-lg border border-line bg-ink/60 px-3.5 py-3 text-sm text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
             />
           )}
@@ -432,23 +466,23 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               {passwordShort
                 ? `AT LEAST ${PASSWORD_MIN} CHARACTERS`
                 : usePassword
-                ? "THE VAULT STORES ONLY CIPHERTEXT. LOSE THE PASSWORD AND NOBODY CAN OPEN IT — NOT EVEN YOU, FROM ANOTHER DEVICE."
+                ? "PINDROP STORES ONLY THE ENCRYPTED VERSION. LOSE THE PASSWORD AND NOBODY CAN OPEN IT — NOT EVEN YOU, FROM ANOTHER DEVICE."
                 : "WITHOUT ONE, THE PIN ALONE OPENS IT."}
             </span>
             {usePassword && tab === "file" && (
               <span className="mt-1 block font-mono text-[10px] tracking-wider text-gold">
-                LOCKS THE FILE NAMES AND LINKS, NOT THE FILE BYTES — THE STORAGE HOST CAN STILL READ THOSE.
+                LOCKS THE FILE NAMES AND LINKS, NOT THE FILES THEMSELVES — THE FILE HOSTS CAN STILL READ THOSE.
               </span>
             )}
           </label>
         )}
 
-        {/* fuse + open limit — an inbox's owner already chose these */}
+        {/* expiry + open limit — an inbox's owner already chose these */}
         {!inboxTarget && (
         <>
         <div className="mt-5 flex flex-wrap items-start gap-x-6 gap-y-4">
           <div>
-            <p className="font-mono text-[10px] font-bold tracking-[0.2em] text-fern">SELF-DESTRUCT</p>
+            <p className="font-mono text-[10px] font-bold tracking-[0.2em] text-fern">EXPIRES AFTER</p>
             <div className="mt-1.5 flex gap-1.5">
               {EXPIRY_OPTIONS.map((o) => (
                 <button
@@ -493,14 +527,14 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           </div>
         </div>
         <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-[0.08em] text-fern">
-          EVERY DROP SELF-DESTRUCTS — 7 DAYS AT MOST. A PIN THAT LIVES FOREVER IS A PIN SOMEONE EVENTUALLY GUESSES.
+          EVERY DROP EXPIRES — 7 DAYS AT MOST — SO NOBODY GETS FOREVER TO GUESS ITS PIN.
         </p>
         </>
         )}
 
         {tab === "file" && (
           <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-[0.08em] text-fern">
-            FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, ASKED TO KEEP IT 48H) OR LITTERBOX (≤1 GB, ASKED FOR 72H). THE FUSE IS CUT TO THAT TIME. THE RELAYS CAN READ WHAT YOU UPLOAD AND MAY DELETE IT SOONER. AN INTERRUPTED UPLOAD STARTS OVER.
+            FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, ASKED TO KEEP IT 48H) OR LITTERBOX (≤1 GB, ASKED FOR 72H). THE DROP EXPIRES BY THEN TOO. THE RELAYS CAN READ WHAT YOU UPLOAD AND MAY DELETE IT SOONER. AN INTERRUPTED UPLOAD STARTS OVER.
           </p>
         )}
 
@@ -510,11 +544,11 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
             <div className="flex items-center justify-between gap-3 font-mono text-[11px] font-bold tracking-[0.2em] text-mint">
               <span className={pct === null ? "animate-pulse" : ""}>
                 {phase === "uploading"
-                  ? `RELAYING ${Math.min(progress.done + 1, progress.total)}/${progress.total}…`
-                  : "PUBLISHING TO CLOUD VAULT…"}
+                  ? `UPLOADING ${Math.min(progress.done + 1, progress.total)}/${progress.total}…`
+                  : "SAVING YOUR DROP…"}
               </span>
               <span className="shrink-0 tabular-nums">
-                {phase === "uploading" && pct !== null ? `${pct}%` : pinPreview}
+                {phase === "uploading" && pct !== null ? `${pct}%` : ""}
               </span>
             </div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink/70">
@@ -537,7 +571,32 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                 )}
               </p>
             )}
+            {phase === "uploading" && (
+              <button
+                type="button"
+                onClick={() => abort.current?.abort()}
+                className="mt-3 rounded-md border border-line px-4 py-2 font-mono text-[11px] font-bold tracking-[0.16em] text-sage transition-colors hover:border-ember/60 hover:text-ember"
+              >
+                CANCEL UPLOAD
+              </button>
+            )}
           </div>
+        )}
+
+        {tab !== "inbox" && (
+          <p className="mt-5 rounded-lg border border-line bg-ink/40 p-3 text-sm leading-relaxed text-sage">
+            {inboxTarget
+              ? "Only the inbox's owner can open this through PinDrop. It isn't encrypted"
+              : usePassword
+              ? "Only someone with the PIN and the password can open this"
+              : "Anyone who has the PIN can open this. It isn't encrypted"}
+            {tab === "file"
+              ? usePassword
+                ? ", but the files themselves aren't encrypted: the third-party file hosts can read them."
+                : ", and files go to third-party hosts that can read them."
+              : "."}
+            {!usePassword && " Don't send passwords or anything private."}
+          </p>
         )}
 
         <button
@@ -548,29 +607,29 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
         >
           {busy
             ? phase === "uploading"
-              ? `RELAYING ${Math.min(progress.done + 1, progress.total)}/${progress.total}${pct === null ? "" : ` · ${pct}%`}…`
-              : "SEALING…"
+              ? `UPLOADING ${Math.min(progress.done + 1, progress.total)}/${progress.total}${pct === null ? "" : ` · ${pct}%`}…`
+              : "SENDING…"
             : inboxTarget
             ? `SEND INTO INBOX ••${inboxTarget.pin.slice(-4)}`
             : tab === "inbox"
-            ? "OPEN AN INBOX · MINT MY PIN"
+            ? "OPEN AN INBOX · GET MY PIN"
             : usePassword
             ? burn
-              ? "SEAL IT · LOCKED · BURN ON OPEN"
-              : "SEAL IT · PASSWORD-LOCKED"
+              ? "SEND · PASSWORD · ONE OPEN"
+              : "SEND · WITH PASSWORD"
             : burn
-            ? "SEAL IT · BURN ON OPEN"
-            : "SEAL IT · MINT MY PIN"}
+            ? "SEND · ONE OPEN ONLY"
+            : "SEND · GET MY PIN"}
         </button>
       </div>
 
       {/* ------------ receipt ------------ */}
-      <div className="flex min-w-0 flex-col">
+      <div ref={receipt} className="flex min-w-0 scroll-mt-20 flex-col">
         {sealed ? (
           <div key={sealed.id} className="paper-rise flex-1">
             <div className="receipt relative flex h-full flex-col rounded-lg border border-line bg-[#0e1611] p-5 sm:p-6">
               <span className="absolute right-5 top-5 rotate-12 rounded border-2 border-mint/70 px-2 py-1 font-mono text-[10px] font-bold tracking-[0.2em] text-mint stamp-in">
-                {sealed.remote ? "SEALED · CLOUD" : "SEALED · LOCAL"}
+                {sealed.type === "inbox" ? "INBOX OPEN" : "SENT"}
               </span>
               <p className="font-mono text-[10px] font-bold tracking-[0.3em] text-gold">PINDROP RECEIPT</p>
               <h3 className="mt-3 truncate font-display text-2xl font-bold text-fog">{sealed.title}</h3>
@@ -585,7 +644,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                   </dd>
                 </div>
                 <div className="flex gap-2">
-                  <dt className="text-fern">FUSE</dt>
+                  <dt className="text-fern">EXPIRES</dt>
                   <dd>{sealed.expiresAt ? new Date(sealed.expiresAt).toLocaleString() : "NONE"}</dd>
                 </div>
                 <div className="flex gap-2">
@@ -594,10 +653,10 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                     {sealed.type === "inbox"
                       ? "YOU ALONE, ONCE FILLED"
                       : sealed.burnAfterRead
-                      ? "1 · BURNS ON OPEN"
+                      ? "ONCE · THEN THE PIN STOPS WORKING"
                       : sealed.maxOpens
                       ? `${sealed.maxOpens} MAX`
-                      : "UNLIMITED UNTIL THE FUSE"}
+                      : "NO LIMIT UNTIL IT EXPIRES"}
                   </dd>
                 </div>
                 {sealed.locked && (
@@ -628,11 +687,24 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                   <CopyButton text={sealed.pin} className="btn-solid" label="COPY PIN" />
                   <CopyButton text={shareLink} className="btn-ghost" label="COPY SHARE LINK" />
                 </div>
+                {typeof navigator.share === "function" && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void navigator
+                        .share({ title: "PinDrop", text: `PinDrop PIN: ${sealed.pin}`, url: shareLink })
+                        .catch(() => {})
+                    }
+                    className="btn-ghost flex w-full items-center justify-center gap-2"
+                  >
+                    <IconShare width={14} height={14} /> SHARE
+                  </button>
+                )}
                 {sealed.remote && (
                   <div className="flex items-center gap-4 rounded-lg border border-line bg-ink/40 p-3">
                     <QrCode text={shareLink} size={112} />
                     <p className="font-mono text-[10px] leading-relaxed tracking-[0.08em] text-sage">
-                      SCAN WITH A PHONE CAMERA — IT OPENS THIS PINDROP AND TYPES THE PIN FOR YOU.
+                      SCAN WITH A PHONE CAMERA — IT OPENS PINDROP WITH THE PIN FILLED IN. THEN TAP OPEN.
                     </p>
                   </div>
                 )}
@@ -640,9 +712,9 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
 
               <p className="mt-4 font-mono text-[10px] leading-relaxed tracking-[0.06em] text-fern">
                 {sealed.remote && sealed.type === "inbox"
-                  ? "GIVE THIS PIN (OR THE QR) TO WHOEVER IS SENDING YOU SOMETHING. KEEP THIS TAB OPEN OR COME BACK LATER — WHAT THEY SEND SHOWS UP IN YOUR VAULT."
+                  ? "GIVE THIS PIN (OR THE QR) TO WHOEVER IS SENDING YOU SOMETHING. KEEP THIS TAB OPEN OR COME BACK LATER — WHAT THEY SEND SHOWS UP UNDER YOUR DROPS."
                   : sealed.remote
-                  ? "SEND THE LINK — OR JUST THE DIGITS ONCE THEY'VE OPENED ANY PINDROP LINK. WORKS ON ANY DEVICE, ANY DISTANCE."
+                  ? "SEND THE LINK, OR GIVE THEM THE PIN AND THIS SITE'S ADDRESS. WORKS ON ANY DEVICE."
                   : "CLOUD VAULT UNREACHABLE — STORED ON THIS DEVICE ONLY. RETRY LATER TO PUBLISH IT."}
               </p>
               <button
@@ -658,8 +730,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           <div className="flex flex-1 flex-col justify-center rounded-xl border border-dashed border-line bg-pine/40 p-8 text-center">
             <p className="font-mono text-[11px] font-bold tracking-[0.26em] text-gold">NO RECEIPT YET</p>
             <p className="mx-auto mt-3 max-w-[30ch] text-sm leading-relaxed text-sage">
-              Seal something and your PIN receipt lands here — with a share link that opens the
-              drop on any device.
+              Send something and your PIN shows up here, with a share link and a QR code.
             </p>
           </div>
         )}
@@ -668,4 +739,3 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   );
 }
 
-const pinPreview = "PIN MINTING";

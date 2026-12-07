@@ -30,14 +30,15 @@ Drop something in, get a 6‑digit PIN. Whoever types the PIN on PinDrop opens i
 | **6‑digit PINs** | Generated with `crypto.getRandomValues`; the vault refuses a PIN that is already taken |
 | **Notes, links, files** | Notes up to 12 000 characters, http/https links, or up to 500 files per drop, each up to 1 GB |
 | **Receive mode** | Open an inbox PIN; someone else sends into it once, and after that only you can open it |
-| **QR on the receipt** | The QR code is the share link, which fills in the PIN when opened |
+| **Share link and QR code** | Both fill in the PIN; the drop opens only when the receiver taps Open, so a link preview or in‑app browser can't use up a one‑open drop |
 | **Password lock** | Optional. The drop is encrypted in your browser (PBKDF2‑SHA256, 600 000 iterations, then AES‑GCM); the vault stores only ciphertext. File bytes are not encrypted (see Security) |
 | **Fuse** | Every drop expires: 1 hour, 24 hours (default) or 7 days |
 | **Open limits** | Burn after 1 open, or stop after 5 or 25 opens, counted by the server |
 | **Owner status** | Drops you sealed update their open count, drop off your list once burned, shredded or expired, and pull in what arrives in your inbox |
 | **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, then refused; at most 20 new drops per network per hour |
 | **Programs refused** | Windows programs and scripts (`.exe`, `.bat`, `.ps1`, `.js` and similar) and files that start like a program are not uploaded |
-| **Paste** | Paste a file, screenshot, link or text anywhere on the page |
+| **Paste** | Paste a file, screenshot, link or text anywhere on the page; a pasted 6‑digit PIN goes to the PIN box |
+| **Cancel** | An upload can be cancelled, and the browser asks before you leave the page mid‑upload |
 | **Web app manifest** | Includes a share target, so browsers that support installing web apps and the Web Share Target API can offer PinDrop in the share sheet |
 
 ---
@@ -98,7 +99,7 @@ curl -X DELETE -H "X-Admin-Token: <your token>" https://<your-site>/.netlify/fun
 npm test
 ```
 
-48 tests, run with Node's built‑in test runner; the vault tests use an in‑memory stand‑in for Netlify Blobs. They cover owner tokens, create‑only sealing, burn and open limits under concurrent readers, the guess lockout (including parallel and IPv6 guessing), create limits, PIN reclaim and the daily sweep, field and file‑URL validation, fuses, inboxes, password locks, admin takedown, and the browser‑side drop model.
+49 tests, run with Node's built‑in test runner; the vault tests use an in‑memory stand‑in for Netlify Blobs. They cover owner tokens, create‑only sealing, burn and open limits under concurrent readers, the guess lockout (including parallel and IPv6 guessing), create limits, PIN reclaim and the daily sweep, field and file‑URL validation, fuses, inboxes, password locks, admin takedown, and the browser‑side drop model.
 
 ---
 

@@ -31,7 +31,7 @@ test("returns nothing for a note", () => {
 
 /* ---- relay routing: which host a file goes to, and how it comes back ---- */
 
-const { RELAY_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, safeFile, parseHash, BLOCKED_EXT, isProgram } = V;
+const { RELAY_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, safeFile, parseHash, pinFromText, BLOCKED_EXT, isProgram } = V;
 const GB = 1024 ** 3;
 
 test("a file caps at litterbox's 1 GB", () => {
@@ -56,6 +56,11 @@ test("a decrypted drop may only point at known relays", () => {
   assert.equal(safeFile({ host: "tmpfiles", fileUrl: "http://tmpfiles.org/dl/1/a" }), false);
   assert.equal(safeFile({ host: "gofile", fileUrl: "https://gofile.io/d/abc" }), false);
   assert.equal(safeFile({ host: "r2", fileUrl: "https://evil.example/?key=x" }), false);
+});
+
+test("a pasted PIN is recognised, other text is not", () => {
+  for (const t of ["123456", " 123 456\n", "123-456"]) assert.equal(pinFromText(t), "123456", JSON.stringify(t));
+  for (const t of ["12345", "1234567", "abc123", "123  456", "call 123456"]) assert.equal(pinFromText(t), null, t);
 });
 
 test("share links carry only a PIN", () => {
