@@ -511,7 +511,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-[0.08em] text-fern">
             {r2On
               ? "UP TO 50 GB PER FILE, UPLOADED IN 8 MB PARTS THAT RESUME WHERE THEY STOPPED — CLOSE THE TAB MID-FILE AND RE-ADD IT LATER."
-              : "FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, KEPT 48H), LITTERBOX (≤1 GB, 72H), GOFILE (BIGGER, DOWNLOAD PAGE ONLY). NO RESUME, AND THE FUSE IS CUT TO THE RELAY'S LIFETIME. THE RELAYS CAN READ WHAT YOU UPLOAD."}
+              : "FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, KEPT 48H), LITTERBOX (≤1 GB, 72H). NO RESUME, AND THE FUSE IS CUT TO THE RELAY'S LIFETIME. THE RELAYS CAN READ WHAT YOU UPLOAD."}
           </p>
         )}
 

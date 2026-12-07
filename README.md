@@ -72,7 +72,7 @@ Two moving pieces, deliberately separate:
 
 Because each part is its own request, a dropped connection costs one part rather than the whole transfer. Completed parts are recorded in `localStorage`, so re‑adding the same file resumes instead of restarting.
 
-Without object storage configured, files fall back to free anonymous relays (tmpfiles for small files, GoFile for large ones), which work fine but cannot resume.
+Without object storage configured, files fall back to free anonymous relays (tmpfiles, then litterbox up to 1 GB), which work fine but cannot resume.
 
 ---
 
@@ -186,7 +186,7 @@ Read this before pointing a real bucket at the public internet.
 - **A PIN is the only lock, and nothing is encrypted.** Six digits is a million combinations. The guess lockout is per IP, so someone with many IPs can still sweep it — every drop expiring within 7 days is what keeps the odds down. Fine for a WiFi password, wrong for anything that actually matters.
 - **A password locks the drop record, not the file bytes.** Note text, links, titles and file names/URLs are encrypted in the browser; the vault stores ciphertext plus a hash of a proof derived from the password, and a wrong password costs a guess instead of an open. File contents on a relay or in R2 are not encrypted, so the storage host can read them. Lose the password and nobody can open the drop.
 - **Burn kills the PIN, not the bytes.** Whoever opens a burned drop still has its file URLs. R2 objects are deleted when the owner shreds a drop or its fuse expires on read; a lifecycle rule is the backstop for the rest.
-- **Free relays are third parties.** When object storage isn't configured, files go to tmpfiles or GoFile, whose retention and availability are entirely their call.
+- **Free relays are third parties.** When object storage isn't configured, files go to tmpfiles or litterbox, whose retention and availability are entirely their call.
 
 ---
 

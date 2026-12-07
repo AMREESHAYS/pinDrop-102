@@ -7,8 +7,8 @@
 /*          digits alone unlock the drop, no bucket address needed.     */
 /*  Files:  our own R2 bucket when it's configured — resumable, so a   */
 /*          dropped connection costs one 8 MB part, not the whole      */
-/*          upload. Otherwise anonymous relays: tmpfiles for small     */
-/*          files, GoFile for big. The drop JSON only carries URLs.    */
+/*          upload. Otherwise anonymous relays: tmpfiles, then         */
+/*          litterbox (≤1 GB). The drop JSON only carries URLs.        */
 /* ------------------------------------------------------------------ */
 
 import { deriveKeys, lockValue, unlockValue } from "./lock";
@@ -77,7 +77,7 @@ export const totalBytes = (files: { size: number }[]): number =>
 export const NOTE_MAX = 12000;
 export const FILE_MAX = 50 * 1024 * 1024 * 1024; // 50 GB
 export const FILE_MAX_LABEL = "50 GB";
-/** above this a file goes to gofile; below it, tmpfiles gives a direct link */
+/** above this tmpfiles refuses, so a file goes straight to litterbox */
 export const SMALL_FILE_MAX = 100 * 1024 * 1024;
 /** blob-downloading past this buffers the whole file in RAM and kills the tab */
 export const BLOB_DOWNLOAD_MAX = 100 * 1024 * 1024;
@@ -410,25 +410,6 @@ async function uploadToR2Relay(file: File, onBytes?: ByteProgress): Promise<File
   return { name: file.name, mime: file.type, size: file.size, fileUrl: url, host: "r2" };
 }
 
-/** GoFile: anonymous, no advertised per-file cap. Returns a landing page URL. */
-async function uploadToGofile(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
-  const list = (await (await timedFetch("https://api.gofile.io/servers", undefined, 15000)).json()) as {
-    status?: string;
-    data?: { servers?: { name: string }[] };
-  };
-  const server = list?.data?.servers?.[0]?.name;
-  if (list?.status !== "ok" || !server) throw new Error("gofile-servers");
-
-  const fd = new FormData();
-  fd.append("file", file);
-  const json = JSON.parse(
-    await xhrUpload(`https://${server}.gofile.io/contents/uploadfile`, fd, onBytes)
-  ) as { status?: string; data?: { downloadPage?: string } };
-  const page = json?.data?.downloadPage;
-  if (json?.status !== "ok" || !page) throw new Error("gofile-upload");
-  return { name: file.name, mime: file.type, size: file.size, fileUrl: page, host: "gofile" };
-}
-
 /** tmpfiles.org: ≤100MB, 48h, but hands back a direct link. */
 async function uploadToTmpfiles(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
   const fd = new FormData();
@@ -462,16 +443,16 @@ async function uploadToLitterbox(file: File, onBytes?: ByteProgress): Promise<Fi
 }
 
 /**
- * Relay one file. Small files prefer the hosts that return a direct link so
- * the download saves straight to disk; anything bigger goes to GoFile, which
- * is the only anonymous relay here without a size cap.
+ * Relay one file. Only hosts that return a direct link: GoFile's landing page
+ * served receivers redirecting ads and fake "run this in CMD" prompts.
+ * Without R2 that caps a file at litterbox's 1 GB.
  */
 export async function uploadFile(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
   // R2 first whenever it's configured: it resumes, and nothing else here does.
   const chain =
     file.size <= SMALL_FILE_MAX
-      ? [uploadToR2Relay, uploadToTmpfiles, uploadToLitterbox, uploadToGofile]
-      : [uploadToR2Relay, uploadToGofile, uploadToLitterbox];
+      ? [uploadToR2Relay, uploadToTmpfiles, uploadToLitterbox]
+      : [uploadToR2Relay, uploadToLitterbox];
   let lastError: unknown;
   for (const relay of chain) {
     try {

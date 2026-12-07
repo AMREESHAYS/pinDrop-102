@@ -189,6 +189,7 @@ test("file URLs must point at a known relay or our own R2", () => {
   assert.equal(f({ host: "tmpfiles", fileUrl: "https://evil.example/x" }), "file");
   assert.equal(f({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=..%2Fetc" }), "file");
   assert.equal(f({ host: "other", fileUrl: "https://tmpfiles.org/dl/1/a" }), "file");
+  assert.equal(f({ host: "gofile", fileUrl: "https://gofile.io/d/abc" }), "file"); // ad-laden landing page
   assert.ok(f({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=drops%2Fabcdef0123456789%2Fa.txt" }).files);
 });
 

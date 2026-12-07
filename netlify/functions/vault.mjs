@@ -42,7 +42,6 @@ const RELAY_TTL = { tmpfiles: 48 * HOUR, litterbox: 72 * HOUR };
 const RELAY_HOSTS = {
   tmpfiles: ["tmpfiles.org"],
   litterbox: ["catbox.moe"],
-  gofile: ["gofile.io"],
 };
 
 // Platform-level limit in front of everything below; the miss counter is the precise one.
