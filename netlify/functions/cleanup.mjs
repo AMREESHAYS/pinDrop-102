@@ -17,7 +17,7 @@ export async function sweep(now = Date.now()) {
     // shortcut: no conditional delete in Blobs, so a drop sealed onto this PIN in the
     // milliseconds between get and delete would be lost; move to a CAS tombstone if that ever shows up.
     if (rec && expiryOf(rec) <= now) {
-      await shred(key, rec);
+      await shred(key);
       shredded++;
     }
   }

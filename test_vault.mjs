@@ -4,45 +4,15 @@
 import { test, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 
-const stores = new Map(); // name -> Map<key, { value, etag }>
-let etags = 0;
-let lag = 0; // ms of random storage latency, so parallel requests really interleave
-const wait = () => (lag ? new Promise((r) => setTimeout(r, Math.random() * lag)) : undefined);
-mock.module("@netlify/blobs", {
-  exports: {
-    getStore: ({ name }) => {
-      if (!stores.has(name)) stores.set(name, new Map());
-      const m = stores.get(name);
-      const read = (k, o) => {
-        const e = m.get(k);
-        if (!e) return null;
-        return o?.type === "json" ? JSON.parse(e.value) : e.value;
-      };
-      return {
-        get: async (k, o) => (await wait(), read(k, o)),
-        getWithMetadata: async (k, o) => {
-          await wait();
-          return m.has(k) ? { data: read(k, o), etag: m.get(k).etag, metadata: {} } : null;
-        },
-        list: async () => ({ blobs: [...m].map(([key, e]) => ({ key, etag: e.etag })), directories: [] }),
-        set: async (k, v, o = {}) => {
-          await wait();
-          const cur = m.get(k);
-          if (o.onlyIfNew && cur) return { modified: false };
-          if (o.onlyIfMatch && cur?.etag !== o.onlyIfMatch) return { modified: false };
-          const etag = `e${++etags}`;
-          m.set(k, { value: v, etag });
-          return { modified: true, etag };
-        },
-        delete: async (k) => void m.delete(k),
-      };
-    },
-  },
-});
+import { mockBlobs } from "./test_blobs.mjs";
 
-const { default: handler, MISS_LIMIT, CREATE_LIMIT, MAX_FUSE, cleanDrop, ipBucket } = await import(
+const blobs = mockBlobs(mock);
+const stores = blobs.stores;
+
+const { default: handler, MISS_LIMIT, CREATE_LIMIT, MAX_FUSE, cleanDrop } = await import(
   "./netlify/functions/vault.mjs"
 );
+const { ipBucket } = await import("./netlify/lib/limits.mjs");
 const { sweep } = await import("./netlify/functions/cleanup.mjs");
 
 let ip = "10.0.0.1";
@@ -56,7 +26,7 @@ const raw = (pin) => stores.get("pindrop")?.get(pin);
 beforeEach(() => {
   stores.clear();
   ip = "10.0.0.1";
-  lag = 0;
+  blobs.lag = 0;
 });
 
 test("rejects non-6-digit pins", async () => {
@@ -164,11 +134,11 @@ test("wrong guesses lock the IP out, and only that IP", async () => {
 });
 
 test("parallel wrong guesses can't outrun the budget", async () => {
-  lag = 5;
+  blobs.lag = 5;
   const res = await Promise.all(Array.from({ length: 60 }, (_, i) => call(String(300000 + i))));
   const misses = res.filter((r) => r.status === 404).length;
   assert.ok(misses <= MISS_LIMIT, `${misses} misses got through`);
-  lag = 0;
+  blobs.lag = 0;
   assert.equal((await call("300100")).status, 429);
 });
 
@@ -264,13 +234,13 @@ test("links must be http(s)", () => {
   assert.equal(cleanDrop("1", { type: "link", link: "example.com/x" }).link, "https://example.com/x");
 });
 
-test("file URLs must point at a known relay or our own R2", () => {
+test("file URLs must point at a known relay", () => {
   const f = (o) => cleanDrop("1", { type: "file", files: [{ name: "a", size: 1, ...o }] });
   assert.equal(f({ host: "tmpfiles", fileUrl: "https://evil.example/x" }), "file");
-  assert.equal(f({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=..%2Fetc" }), "file");
+  assert.equal(f({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=a" }), "file"); // R2 support was removed
   assert.equal(f({ host: "other", fileUrl: "https://tmpfiles.org/dl/1/a" }), "file");
   assert.equal(f({ host: "gofile", fileUrl: "https://gofile.io/d/abc" }), "file"); // ad-laden landing page
-  assert.ok(f({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=drops%2Fabcdef0123456789%2Fa.txt" }).files);
+  assert.ok(f({ host: "tmpfiles", fileUrl: "https://tmpfiles.org/dl/1/a" }).files);
 });
 
 test("a drop cannot outlive the relay holding its files", () => {
@@ -330,7 +300,6 @@ const lockedBody = (proof) => ({
   type: "note",
   title: "leaks?",
   locked: { salt: "a".repeat(32), verifier: proof, box: "Q0lQSEVSVEVYVA" },
-  r2Keys: ["drops/abcdef0123456789/a.bin"],
 });
 const authed = (proof) => ({ headers: { "x-drop-auth": proof } });
 const PROOF = "b".repeat(64);
@@ -353,7 +322,6 @@ test("a locked drop shows the prompt for free, then needs the right proof", asyn
   assert.equal(r.locked.box, "Q0lQSEVSVEVYVA");
   assert.equal(r.title, "", "the title is not stored in the clear");
   assert.equal(r.lockHash, undefined);
-  assert.equal(r.r2Keys, undefined);
   assert.equal(r.opens, 1);
 });
 
@@ -376,8 +344,28 @@ test("bad lock fields are refused, and inboxes can't be filled locked", async ()
   const bad = lockedBody(PROOF);
   bad.locked.salt = "zz";
   assert.equal((await seal("444444", bad)).status, 400);
-  const badKeys = { ...lockedBody(PROOF), r2Keys: ["../etc"] };
-  assert.equal((await seal("444444", badKeys)).status, 400);
   await seal("454545", { type: "inbox" });
   assert.equal((await fill("454545", lockedBody(PROOF))).status, 400);
+});
+
+/* ------------------------- admin takedown ------------------------- */
+
+const kill = (pin, token) => call(pin, { method: "DELETE", headers: { "x-admin-token": token } });
+
+test("the admin token kills any PIN and keeps a held copy", async () => {
+  delete process.env.ADMIN_TOKEN;
+  await seal("616161", { text: "bad" });
+  assert.equal((await kill("616161", "x".repeat(40))).status, 403, "no token configured, no takedown");
+
+  process.env.ADMIN_TOKEN = "t".repeat(40);
+  assert.equal((await kill("616161", "u".repeat(40))).status, 403);
+  assert.ok(raw("616161"));
+
+  for (let i = 0; i < MISS_LIMIT; i++) await call(String(620000 + i)); // lock this network out first
+  assert.equal((await kill("616161", "t".repeat(40))).status, 200, "a takedown works even when locked out");
+  assert.equal(raw("616161"), undefined);
+  const held = [...stores.get("pindrop-held").values()];
+  assert.equal(held.length, 1);
+  assert.equal(JSON.parse(held[0].value).rec.text, "bad");
+  delete process.env.ADMIN_TOKEN;
 });

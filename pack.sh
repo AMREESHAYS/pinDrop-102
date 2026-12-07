@@ -7,7 +7,7 @@ npm run build
 rm -rf .deploy ../pinDrop-102.zip
 mkdir -p .deploy/netlify/functions
 cp -r dist/. .deploy/
-for fn in vault r2 cleanup; do
+for fn in vault cleanup; do
   npx esbuild "netlify/functions/$fn.mjs" \
     --bundle --platform=node --format=esm --target=node22 \
     --outfile=".deploy/netlify/functions/$fn.mjs" --log-level=warning
@@ -27,6 +27,5 @@ cat > .deploy/netlify.toml <<'TOML'
 TOML
 # same security headers as the connected-repo deploy
 sed -n '/^\[\[headers\]\]/,$p' netlify.toml >> .deploy/netlify.toml
-cp ../work/R2-SETUP.md .deploy/ 2>/dev/null || cp R2-SETUP.md .deploy/
 cd .deploy && zip -rq ../../pinDrop-102.zip .
 echo "wrote $(cd ../.. && pwd)/pinDrop-102.zip"

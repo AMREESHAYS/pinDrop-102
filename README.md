@@ -2,10 +2,9 @@
 
 # PinDrop
 
-### Seal anything behind six digits.
+### Seal a note, link or files behind six digits.
 
-Notes, links and files up to **50 GB** — drop them in, get a 6‑digit PIN.
-Anyone, anywhere types the digits and the drop opens. No accounts, no sign‑up, no waiting room.
+Drop something in, get a 6‑digit PIN. Whoever types the PIN on PinDrop opens it. No accounts.
 
 [![Live](https://img.shields.io/badge/live-pindrop--102.netlify.app-E9B44C?style=for-the-badge)](https://pindrop-102.netlify.app/)
 [![React](https://img.shields.io/badge/React-18-7BC896?style=for-the-badge&logo=react&logoColor=white)](https://react.dev)
@@ -18,19 +17,9 @@ Anyone, anywhere types the digits and the drop opens. No accounts, no sign‑up,
 
 ## What it does
 
-```
-   ┌─────────────┐        ┌──────────┐        ┌─────────────┐
-   │  1. SEAL    │  ───►  │  4 7 5 4 │  ───►  │  3. OPEN    │
-   │  note/link  │        │   3 3    │        │  anywhere,  │
-   │  files 50GB │        │  the PIN │        │  any device │
-   └─────────────┘        └──────────┘        └─────────────┘
-```
-
-1. **Seal** — paste a note, a link, or drop in a batch of files.
-2. **Share the digits** — say them, text them, write them on a napkin.
-3. **Open** — they type six digits on any device and the drop pops open.
-
-The drop never travels with the PIN. The digits alone are the whole handover.
+1. **Seal**: write a note, paste a link, or add files.
+2. **Share the digits**: say them, text them, or send the share link or QR code.
+3. **Open**: the other person types the six digits on PinDrop and gets the drop.
 
 ---
 
@@ -38,41 +27,32 @@ The drop never travels with the PIN. The digits alone are the whole handover.
 
 | | |
 |---|---|
-| **6‑digit PINs** | Cryptographically random; the vault refuses a taken PIN outright |
-| **Any payload** | Notes up to 12 000 characters, links, or any number of files |
-| **Receive mode** | Open an inbox PIN, someone sends into it, only you can read what arrives |
-| **QR on the receipt** | Scan with a phone and the PIN types itself |
-| **Password lock** | Optional; encrypted in the browser (PBKDF2 + AES‑GCM) — the vault holds only ciphertext |
-| **Installable** | Add to home screen, then share files straight from the phone's share sheet |
-| **Paste** | Paste a screenshot, file, link or text anywhere on the page |
-| **50 GB files** | With R2 configured: 8 MB parts straight to object storage, resumable |
-| **Self‑destruct** | Every drop has a fuse — 1 h / 24 h (default) / 7 d max |
-| **Open limits** | Burn after 1 open, or cap at 5 / 25 — counted by the server |
-| **Owner status** | Your shelf shows when a drop was opened, burned or filled |
-| **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, then 429; at most 20 new drops per network per hour |
-| **No accounts** | Nothing to sign up for; an owner token on your device proves a drop is yours |
+| **6‑digit PINs** | Generated with `crypto.getRandomValues`; the vault refuses a PIN that is already taken |
+| **Notes, links, files** | Notes up to 12 000 characters, http/https links, or up to 500 files per drop, each up to 1 GB |
+| **Receive mode** | Open an inbox PIN; someone else sends into it once, and after that only you can open it |
+| **QR on the receipt** | The QR code is the share link, which fills in the PIN when opened |
+| **Password lock** | Optional. The drop is encrypted in your browser (PBKDF2‑SHA256, 600 000 iterations, then AES‑GCM); the vault stores only ciphertext. File bytes are not encrypted (see Security) |
+| **Fuse** | Every drop expires: 1 hour, 24 hours (default) or 7 days |
+| **Open limits** | Burn after 1 open, or stop after 5 or 25 opens, counted by the server |
+| **Owner status** | Drops you sealed update their open count, drop off your list once burned, shredded or expired, and pull in what arrives in your inbox |
+| **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, then refused; at most 20 new drops per network per hour |
+| **Programs refused** | Windows programs and scripts (`.exe`, `.bat`, `.ps1`, `.js` and similar) and files that start like a program are not uploaded |
+| **Paste** | Paste a file, screenshot, link or text anywhere on the page |
+| **Web app manifest** | Includes a share target, so browsers that support installing web apps and the Web Share Target API can offer PinDrop in the share sheet |
 
 ---
 
 ## How it works
 
 ```
-Browser ──── PIN metadata ────►  Netlify Function  ────►  Netlify Blobs
-   │                              (vault.mjs)              one global store
-   │                                                       keyed by PIN
+Browser ── drop record ──►  Netlify Function (vault.mjs)  ──►  Netlify Blobs, one record per PIN
    │
-   └──── file bytes ────────────►  R2 / S3
-          presigned PUT per part   (never through the function)
+   └────── file bytes ────►  tmpfiles.org (≤100 MB) or litterbox.catbox.moe (≤1 GB)
 ```
 
-Two moving pieces, deliberately separate:
-
-- **The vault** (`netlify/functions/vault.mjs`) stores only a small JSON record per PIN in Netlify Blobs — type, title, fuse, and the URLs of any files. Never the bytes. It is also the whole security model: sealing is create‑only and returns an owner token (only its hash is stored); only that token can check on or shred a drop; opens, burn‑after‑read and open limits are counted in the same compare‑and‑swap that serves the drop; wrong guesses are budgeted per IP (per /64 on IPv6) and charged before the lookup, so parallel requests can't outrun the budget. Blobs have no TTL of their own, so fuses are enforced on read, an expired PIN is reclaimed by the next seal, and a daily scheduled function (`netlify/functions/cleanup.mjs`) shreds whatever expired unread.
-- **The files** (`netlify/functions/r2.mjs`) go straight from the browser to object storage. The function hands out a presigned `PUT` for each 8 MB part and stitches them together at the end. **No credential ever reaches the browser**, and no file byte ever passes through the function.
-
-Because each part is its own request, a dropped connection costs one part rather than the whole transfer. Completed parts are recorded in `localStorage`, so re‑adding the same file resumes instead of restarting.
-
-Without object storage configured, files fall back to free anonymous relays (tmpfiles, then litterbox up to 1 GB), which work fine but cannot resume.
+- **The vault** (`netlify/functions/vault.mjs`) stores one small JSON record per PIN in Netlify Blobs: type, title, fuse, and the note, link or file URLs. Never file bytes. Sealing is create‑only and returns an owner token, of which only a hash is stored; only that token can check on or shred a drop. Opens, burn‑after‑read and open limits are counted in a compare‑and‑swap, so two readers can't both get the last open. Each request is charged one guess before the lookup and refunded unless it was a wrong guess.
+- **Expiry.** Blobs have no expiry of their own, so the vault checks the fuse on every read, a new drop can take over an expired PIN, and `netlify/functions/cleanup.mjs` is scheduled daily in `netlify.toml` to delete expired records.
+- **Files** are uploaded from the browser straight to two free third‑party relays: tmpfiles.org for files up to 100 MB (asked to keep them 48 hours), otherwise litterbox.catbox.moe (up to 1 GB, asked for 72 hours). A drop's fuse is cut to that time. An interrupted upload starts over.
 
 ---
 
@@ -85,7 +65,7 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. For the cloud vault locally, run `npm run dev:functions` alongside — it serves both functions on the port Vite proxies to, backed by a local Blobs store in `.netlify/dev-blobs`.
+Open <http://localhost:3000>. For the vault locally, run `npm run dev:functions` alongside; it serves the functions on the port Vite proxies to, with a local Blobs store in `.netlify/dev-blobs`.
 
 ### Scripts
 
@@ -95,75 +75,20 @@ Open <http://localhost:3000>. For the cloud vault locally, run `npm run dev:func
 | `npm run build` | Production build into `dist/` |
 | `npm run dev:functions` | Local functions + Blobs on port 9101 |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Full test suite |
+| `npm test` | Test suite |
 | `npm run pack` | Builds a drag‑and‑drop deploy bundle, `pinDrop-102.zip` |
 
 ---
 
 ## Deploying
 
-### Connect the repo (recommended)
+Either connect this repository to Netlify (`netlify.toml` sets the build command, publish directory and functions), or run `npm run pack` and drop the resulting `pinDrop-102.zip` onto **Netlify → your site → Deploys**. The pack script bundles the functions with their dependencies, because drag‑and‑drop deploys don't run `npm install`.
 
-Point Netlify at this repository. `netlify.toml` already sets the build command, publish directory and function bundling — nothing else to configure.
-
-### Or drag and drop
+Optional: set `ADMIN_TOKEN` (32+ random characters, e.g. `openssl rand -hex 32`) in Netlify's environment variables to enable takedowns. A takedown deletes any PIN and keeps a copy of its record in the `pindrop-held` Blobs store:
 
 ```bash
-npm run pack
+curl -X DELETE -H "X-Admin-Token: <your token>" https://<your-site>/.netlify/functions/vault/<pin>
 ```
-
-Drop the resulting `pinDrop-102.zip` onto **Netlify → your site → Deploys**. The functions are pre‑bundled with their dependencies, because manual deploys skip `npm install`.
-
----
-
-## Enabling 50 GB resumable uploads
-
-Optional. Without it the app works and large files use free relays that cannot resume.
-
-<details>
-<summary><b>Full setup — Cloudflare R2</b></summary>
-
-**1. Create a bucket.** Cloudflare dashboard → R2 → Create bucket. Keep it **private**; downloads are served through short‑lived signed URLs.
-
-**2. Create an API token.** R2 → Manage R2 API Tokens → **Object Read & Write**, scoped to that bucket.
-
-**3. Set the environment variables** in Netlify → Site configuration → Environment variables:
-
-| Variable | Value |
-|---|---|
-| `R2_ACCOUNT_ID` | Your Cloudflare account ID |
-| `R2_BUCKET` | The bucket name |
-| `R2_ACCESS_KEY_ID` | From step 2 |
-| `R2_SECRET_ACCESS_KEY` | From step 2 |
-
-`R2_ENDPOINT` is optional — set it to target plain S3 or any S3‑compatible host instead.
-
-**4. Add a CORS rule** on the bucket, since parts upload straight from the browser:
-
-```json
-[
-  {
-    "AllowedOrigins": ["https://pindrop-102.netlify.app"],
-    "AllowedMethods": ["PUT", "GET"],
-    "AllowedHeaders": ["*"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
-```
-
-> `ExposeHeaders: ["ETag"]` is **not** optional. Each part's ETag is what stitches the file back together; without it every upload fails at the final step.
-
-**5. Confirm it took:**
-
-```bash
-curl https://your-site.netlify.app/.netlify/functions/r2/config
-# {"enabled":true,"maxSize":53687091200}
-```
-
-</details>
-
-`R2-SETUP.md` has the same walkthrough in full.
 
 ---
 
@@ -173,32 +98,28 @@ curl https://your-site.netlify.app/.netlify/functions/r2/config
 npm test
 ```
 
-56 tests covering the vault's security rules (owner tokens, create‑only sealing, server‑side burn and open limits under concurrent readers, guess lockout under parallel and IPv6 guessing, create limits, PIN reclaim and the daily sweep, field whitelisting, fuse clamping, inboxes), the drop model, and the multipart upload flow — a complete round trip against a stand‑in S3 server, plus key‑traversal rejection, size limits and part‑count caps.
+48 tests, run with Node's built‑in test runner; the vault tests use an in‑memory stand‑in for Netlify Blobs. They cover owner tokens, create‑only sealing, burn and open limits under concurrent readers, the guess lockout (including parallel and IPv6 guessing), create limits, PIN reclaim and the daily sweep, field and file‑URL validation, fuses, inboxes, password locks, admin takedown, and the browser‑side drop model.
 
 ---
 
 ## Security
 
-Read this before pointing a real bucket at the public internet.
-
-- **The upload endpoint is unauthenticated by design.** "No accounts" is the premise of the app, which means anyone who finds the URL can push files into the bucket and you pay for the storage. There is a 50 GB per‑file ceiling and keys are server‑generated and unguessable, but there is no quota — only a per‑IP request rate limit (Netlify's `config.rateLimit`).
-- **Add a lifecycle rule.** R2 → Settings → Object lifecycle: delete objects after 7–30 days and abort incomplete multipart uploads after a day. PinDrop deletes an object when the owner shreds a drop or its fuse expires, but a drop nobody ever touches again will sit there.
-- **A PIN is the only lock, and nothing is encrypted.** Six digits is a million combinations. The guess lockout is per IP, so someone with many IPs can still sweep it — every drop expiring within 7 days is what keeps the odds down. Fine for a WiFi password, wrong for anything that actually matters.
-- **A password locks the drop record, not the file bytes.** Note text, links, titles and file names/URLs are encrypted in the browser; the vault stores ciphertext plus a hash of a proof derived from the password, and a wrong password costs a guess instead of an open. File contents on a relay or in R2 are not encrypted, so the storage host can read them. Lose the password and nobody can open the drop.
-- **Burn kills the PIN, not the bytes.** Whoever opens a burned drop still has its file URLs. R2 objects are deleted when the owner shreds a drop or its fuse expires (on read, on reclaim, or in the daily sweep); a lifecycle rule is the backstop for the rest.
-- **Free relays are third parties.** When object storage isn't configured, files go to tmpfiles or litterbox, whose retention and availability are entirely their call.
+- **Without a password, the PIN is the only lock.** Six digits is a million combinations. The guess lockout is per network, so someone with many IP addresses can try more; every drop expiring within 7 days limits how long they have. Don't use it for real secrets.
+- **A password locks the drop record, not the file bytes.** Note text, links, titles and file names and URLs are encrypted in the browser. The files themselves sit unencrypted on the relay, so the relay can read them. Lose the password and the drop can't be opened.
+- **The relays are third parties.** PinDrop doesn't run tmpfiles or litterbox. Whether they keep a file for the requested time, delete it sooner, or go down is up to them.
+- **Burn and shred remove the PIN, not the file.** Anyone who already opened the drop has the file URLs, which keep working until the relay deletes the file.
 
 ---
 
 ## License
 
-[MIT](LICENSE) — do what you like with it, just keep the copyright notice.
+[MIT](LICENSE)
 
 ---
 
 ## Tech
 
-React 18 · TypeScript · Vite 6 · Tailwind CSS 4 · Netlify Functions · Netlify Blobs · Cloudflare R2 (S3 API, signed with [aws4fetch](https://github.com/mhart/aws4fetch))
+React 18 · TypeScript · Vite 6 · Tailwind CSS 4 · Netlify Functions · Netlify Blobs
 
 <div align="center">
 

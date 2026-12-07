@@ -19,7 +19,6 @@ interface Props {
 }
 
 const RELAY_LABEL: Record<FileMeta["host"], string> = {
-  r2: "PinDrop storage",
   tmpfiles: "tmpfiles relay",
   litterbox: "litterbox relay",
 };

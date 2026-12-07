@@ -1,6 +1,6 @@
 import { getStore } from "@netlify/blobs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { deleteR2Object, KEY_RE } from "./r2.mjs";
+import { bump, clientIp } from "../lib/limits.mjs";
 
 /* ------------------------------------------------------------------ */
 /*  One global store keyed by PIN — any browser, any device, same six  */
@@ -53,7 +53,6 @@ export const config = {
 };
 
 const drops = () => getStore({ name: "pindrop", consistency: "strong" });
-const limits = () => getStore({ name: "pindrop-limits", consistency: "strong" });
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -70,46 +69,6 @@ const ownerMatches = (rec, token) => {
   const b = Buffer.from(rec.ownerHash, "hex");
   return a.length === b.length && timingSafeEqual(a, b);
 };
-
-/* ------------------------- guess budget -------------------------- */
-
-const clientIp = (req, context) =>
-  context?.ip || req.headers.get("x-nf-client-connection-ip") || "unknown";
-
-/** IPv6 hands every home line a /64, so one address is not one client: budget the /64. */
-export function ipBucket(raw) {
-  const ip = String(raw).split("%")[0].toLowerCase();
-  if (!ip.includes(":")) return ip;
-  const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (v4) return v4[1];
-  const [head, tail] = ip.split("::");
-  const h = head ? head.split(":") : [];
-  const t = tail ? tail.split(":") : [];
-  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
-  return `${groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":")}::/64`;
-}
-
-const counterKey = (kind, ip) => `${kind}/${ipBucket(ip).replace(/[^A-Za-z0-9.]/g, "_")}`;
-
-/**
- * Add delta to a windowed counter as one compare-and-swap, so parallel
- * requests can't all read the same old count. Returns the new count, or
- * Infinity when it couldn't land (fail closed).
- */
-async function bump(kind, ip, delta, windowMs) {
-  const store = limits();
-  const key = counterKey(kind, ip);
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, Math.random() * 15 * attempt)); // spread out racing writers
-    const w = Math.floor(Date.now() / windowMs);
-    const got = await store.getWithMetadata(key, { type: "json" });
-    const cur = got?.data?.w === w ? Number(got.data.n) || 0 : 0;
-    const n = Math.max(0, cur + delta);
-    const res = await store.set(key, JSON.stringify({ w, n }), got ? { onlyIfMatch: got.etag } : { onlyIfNew: true });
-    if (res.modified) return n;
-  }
-  return Infinity;
-}
 
 /* --------------------------- validation -------------------------- */
 
@@ -134,22 +93,16 @@ function cleanFile(f) {
   const url = str(f.fileUrl, 2048);
   if (!name || mime === null || !Number.isFinite(size) || size < 0 || !url) return null;
 
-  if (f.host === "r2") {
-    const m = url.match(/^\/\.netlify\/functions\/r2\/get\?key=([^&]+)$/);
-    if (!m || !KEY_RE.test(decodeURIComponent(m[1]))) return null;
-  } else if (RELAY_HOSTS[f.host]) {
-    let u;
-    try {
-      u = new URL(url);
-    } catch {
-      return null;
-    }
-    const ok = u.protocol === "https:" &&
-      RELAY_HOSTS[f.host].some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
-    if (!ok) return null;
-  } else {
+  if (!RELAY_HOSTS[f.host]) return null;
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
     return null;
   }
+  const ok = u.protocol === "https:" &&
+    RELAY_HOSTS[f.host].some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  if (!ok) return null;
   return { name, mime, size, fileUrl: url, host: f.host };
 }
 
@@ -163,7 +116,7 @@ export function cleanDrop(pin, body, now = Date.now(), { allowInbox = true } = {
 
   const rec = { v: 2, pin, type, title, createdAt: now, opens: 0 };
   if (body.locked != null && type !== "inbox") {
-    const bad = cleanLocked(rec, body.locked, body.r2Keys);
+    const bad = cleanLocked(rec, body.locked);
     if (bad) return bad;
   } else if (type === "inbox") {
     rec.inbox = true;
@@ -203,9 +156,9 @@ export function cleanDrop(pin, body, now = Date.now(), { allowInbox = true } = {
   return rec;
 }
 
-/** What a reader gets back: never the owner hash, the lock verifier or our R2 keys. */
+/** What a reader gets back: never the owner hash or the lock verifier. */
 function publicView(rec) {
-  const { ownerHash: _o, lockHash: _l, r2Keys: _k, ...rest } = rec;
+  const { ownerHash: _o, lockHash: _l, ...rest } = rec;
   return rest;
 }
 
@@ -214,20 +167,16 @@ const HEX = (n) => new RegExp(`^[0-9a-f]{${n}}$`);
 /**
  * A locked drop's content is ciphertext we can't inspect, so the browser
  * validates links and file URLs after decrypting. We keep only what the vault
- * itself needs: the salt (public), the verifier, and R2 keys so shredding
- * still deletes the bytes.
+ * itself needs: the salt (public) and the verifier.
  */
-function cleanLocked(rec, locked, r2Keys) {
+function cleanLocked(rec, locked) {
   if (!locked || typeof locked !== "object") return "locked";
   if (!HEX(32).test(locked.salt || "") || !HEX(64).test(locked.verifier || "")) return "locked";
   if (typeof locked.box !== "string" || !locked.box || locked.box.length > BOX_MAX || !/^[A-Za-z0-9_-]+$/.test(locked.box))
     return "box";
-  if (r2Keys != null && (!Array.isArray(r2Keys) || r2Keys.length > MAX_FILES || !r2Keys.every((k) => KEY_RE.test(k))))
-    return "r2Keys";
   rec.title = "";
   rec.locked = { salt: locked.salt, box: locked.box };
   rec.lockHash = sha256(locked.verifier); // verifier is the proof itself; we keep only its hash
-  if (r2Keys?.length) rec.r2Keys = r2Keys;
   return null;
 }
 
@@ -235,19 +184,9 @@ function cleanLocked(rec, locked, r2Keys) {
 export const expiryOf = (rec) =>
   typeof rec.expiresAt === "number" ? rec.expiresAt : (Number(rec.createdAt) || 0) + MAX_FUSE;
 
-const r2KeysOf = (rec) =>
-  (Array.isArray(rec?.files) ? rec.files : [])
-    .filter((f) => f && f.host === "r2")
-    .map((f) => String(f.fileUrl).match(/key=([^&]+)/)?.[1])
-    .filter(Boolean)
-    .map(decodeURIComponent)
-    .concat(Array.isArray(rec?.r2Keys) ? rec.r2Keys : []);
-
-const deleteBytes = (rec) => Promise.all(r2KeysOf(rec).map((k) => deleteR2Object(k).catch(() => {})));
-
-export async function shred(pin, rec) {
+/** File bytes live on the relays, which delete them on their own clock; only the record is ours. */
+export async function shred(pin) {
   await drops().delete(pin);
-  await deleteBytes(rec);
 }
 
 /** Locked drops: no proof shows the prompt (a right PIN isn't a miss); a wrong proof is a guess. */
@@ -300,7 +239,7 @@ async function fillInbox(pin, req, g) {
     return fail(409, "not-an-open-inbox");
   }
   if (expiryOf(rec) <= Date.now()) {
-    await shred(pin, rec);
+    await shred(pin);
     return fail(410, "expired");
   }
   const { text, link, files, type } = content;
@@ -335,7 +274,7 @@ async function openDrop(pin, g, token, auth) {
       return fail(404, "unknown");
     }
     if (expiryOf(rec) <= Date.now()) {
-      await shred(pin, rec);
+      await shred(pin);
       return fail(410, "expired");
     }
     if (rec.inbox) return openInbox(rec, token, g);
@@ -344,11 +283,10 @@ async function openDrop(pin, g, token, auth) {
 
     const opens = (Number(rec.opens) || 0) + 1;
     const last = !!rec.burnAfterRead || (!!rec.maxOpens && opens >= rec.maxOpens);
-    // Burn kills the PIN, not the bytes: this reader still has to download them.
-    // The tombstone keeps the PIN and the R2 keys until the fuse, so the owner
-    // can still ask about it and the bytes are deleted on time.
+    // Burn kills the PIN, not the bytes. The tombstone holds the PIN until the
+    // fuse, so the owner can still ask about it without it counting as a guess.
     const next = last
-      ? { burned: true, at: Date.now(), expiresAt: expiryOf(rec), ownerHash: rec.ownerHash, r2Keys: r2KeysOf(rec) }
+      ? { burned: true, at: Date.now(), expiresAt: expiryOf(rec), ownerHash: rec.ownerHash }
       : { ...rec, opens };
     const w = await store.set(pin, JSON.stringify(next), { onlyIfMatch: got.etag });
     if (!w.modified) continue;
@@ -370,7 +308,7 @@ async function ownerStatus(pin, token, g) {
     return fail(403, "owner");
   }
   if (expiryOf(rec) <= Date.now()) {
-    await shred(pin, rec);
+    await shred(pin);
     return fail(404, "gone");
   }
   return json({
@@ -405,10 +343,7 @@ async function createDrop(pin, req, g, ip) {
     // reclaim it here instead of reporting the PIN as taken.
     const got = await store.getWithMetadata(pin, { type: "json" });
     if (!got) w = await store.set(pin, body2, { onlyIfNew: true });
-    else if (expiryOf(got.data) <= Date.now()) {
-      w = await store.set(pin, body2, { onlyIfMatch: got.etag });
-      if (w.modified) await deleteBytes(got.data);
-    }
+    else if (expiryOf(got.data) <= Date.now()) w = await store.set(pin, body2, { onlyIfMatch: got.etag });
   }
   if (!w.modified) {
     // A taken PIN tells the caller a drop exists there — that's a guess like any other.
@@ -416,6 +351,27 @@ async function createDrop(pin, req, g, ip) {
     return fail(409, "taken");
   }
   return json({ owner, expiresAt: rec.expiresAt }, 201);
+}
+
+/**
+ * Abuse takedown: ADMIN_TOKEN (32+ chars, set in Netlify) kills any PIN. The
+ * record is copied to "pindrop-held" first, so it can still be reported.
+ */
+function adminOk(req) {
+  const want = process.env.ADMIN_TOKEN || "";
+  const got = req.headers.get("x-admin-token") || "";
+  return want.length >= 32 && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}
+
+async function adminKill(pin) {
+  const rec = await drops().get(pin, { type: "json" });
+  if (!rec) return fail(404, "unknown");
+  await getStore({ name: "pindrop-held", consistency: "strong" }).set(
+    `${pin}-${Date.now()}`,
+    JSON.stringify({ heldAt: Date.now(), rec })
+  );
+  await drops().delete(pin);
+  return json({ ok: true, held: true });
 }
 
 async function destroy(pin, token, g) {
@@ -426,7 +382,7 @@ async function destroy(pin, token, g) {
     g.miss = true;
     return fail(403, "owner");
   }
-  await shred(pin, rec);
+  await shred(pin);
   return json({ ok: true });
 }
 
@@ -436,6 +392,10 @@ export default async (req, context) => {
   const status = parts[parts.length - 1] === "status";
   const pin = parts[parts.length - (status ? 2 : 1)] || "";
   if (!/^\d{6}$/.test(pin)) return fail(400, "bad-pin");
+  // Before the guess budget: a takedown must work even while this network is locked out.
+  if (req.method === "DELETE" && !status && req.headers.has("x-admin-token")) {
+    return adminOk(req) ? adminKill(pin) : fail(403, "admin");
+  }
 
   const ip = clientIp(req, context);
   const token = req.headers.get("x-owner-token");
@@ -444,8 +404,7 @@ export default async (req, context) => {
   if ((await bump("miss", ip, 1, MISS_WINDOW)) > MISS_LIMIT) return fail(429, "too-many-guesses");
   const g = { miss: false };
   try {
-    if (status && req.method === "GET") return await ownerStatus(pin, token, g);
-    if (status) return fail(405, "method");
+    if (status) return req.method === "GET" ? await ownerStatus(pin, token, g) : fail(405, "method");
     if (req.method === "GET") return await openDrop(pin, g, token, req.headers.get("x-drop-auth"));
     if (req.method === "POST") return await createDrop(pin, req, g, ip);
     if (req.method === "PUT") return await fillInbox(pin, req, g);

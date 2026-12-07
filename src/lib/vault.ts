@@ -5,27 +5,39 @@
 /*  Cloud:  one global store behind our own Netlify Function, keyed by */
 /*          PIN. Any browser, anywhere, can GET /vault/{pin} — the six  */
 /*          digits alone unlock the drop, no bucket address needed.     */
-/*  Files:  our own R2 bucket when it's configured — resumable, so a   */
-/*          dropped connection costs one 8 MB part, not the whole      */
-/*          upload. Otherwise anonymous relays: tmpfiles, then         */
-/*          litterbox (≤1 GB). The drop JSON only carries URLs.        */
+/*  Files:  anonymous relays: tmpfiles (≤100 MB), then litterbox       */
+/*          (≤1 GB). The drop JSON only carries URLs.                  */
 /* ------------------------------------------------------------------ */
 
 import { deriveKeys, lockValue, unlockValue } from "./lock";
-import { r2Enabled, uploadToR2 } from "./r2";
 
 /** "inbox" is a PIN sealed empty, waiting for someone else to send into it. */
 export type DropType = "note" | "link" | "file" | "inbox";
 
-export type RelayHost = "tmpfiles" | "litterbox" | "r2";
+export type RelayHost = "tmpfiles" | "litterbox";
 
 export interface FileMeta {
   name: string;
   mime: string;
   size: number;
-  /** direct link: a relay URL, or /.netlify/functions/r2/get?key=… */
+  /** direct link to the file on its relay */
   fileUrl: string;
   host: RelayHost;
+}
+
+/** Windows programs and scripts — the payload of every "paste this into Run" scam. */
+export const BLOCKED_EXT =
+  /\.(exe|msi|msix|msp|appx|appxbundle|bat|cmd|com|scr|pif|cpl|dll|sys|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|reg|jar)$/i;
+
+/** PE ("MZ"), ELF, Mach-O or a shebang script, whatever the name says. */
+export function isProgram(b: Uint8Array): boolean {
+  const word = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
+  return (
+    (b[0] === 0x4d && b[1] === 0x5a) ||
+    (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) ||
+    [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe].includes(word) ||
+    (b[0] === 0x23 && b[1] === 0x21)
+  );
 }
 
 export interface Drop {
@@ -72,8 +84,8 @@ export const totalBytes = (files: { size: number }[]): number =>
   files.reduce((n, f) => n + f.size, 0);
 
 export const NOTE_MAX = 12000;
-export const FILE_MAX = 50 * 1024 * 1024 * 1024; // 50 GB
-export const FILE_MAX_LABEL = "50 GB";
+/** litterbox is the biggest relay. */
+export const RELAY_MAX = 1024 * 1024 * 1024; // 1 GB
 /** above this tmpfiles refuses, so a file goes straight to litterbox */
 export const SMALL_FILE_MAX = 100 * 1024 * 1024;
 /** blob-downloading past this buffers the whole file in RAM and kills the tab */
@@ -193,23 +205,18 @@ const RELAY_TTL: Partial<Record<RelayHost, number>> = { tmpfiles: 48 * 36e5, lit
 
 /**
  * The vault can't see inside a locked drop, so the browser does what the vault
- * would: cut the fuse to the relay lifetime and list the R2 keys to delete on shred.
+ * would: cut the fuse to the relay lifetime.
  */
 async function lockedBody(d: Drop, password: string): Promise<string> {
   const files = d.type === "file" ? dropFiles(d) : [];
   let expiresAt = d.expiresAt ?? Date.now() + 24 * 36e5;
   for (const f of files) if (RELAY_TTL[f.host]) expiresAt = Math.min(expiresAt, Date.now() + RELAY_TTL[f.host]!);
-  const r2Keys = files
-    .filter((f) => f.host === "r2")
-    .map((f) => new URL(f.fileUrl, "https://x").searchParams.get("key"))
-    .filter((k): k is string => !!k);
   return JSON.stringify({
     type: d.type,
     expiresAt,
     burnAfterRead: d.burnAfterRead || undefined,
     maxOpens: d.maxOpens,
     locked: await lockValue({ title: d.title, text: d.payload.text, link: d.payload.link, files }, password),
-    r2Keys: r2Keys.length ? r2Keys : undefined,
   });
 }
 
@@ -248,8 +255,8 @@ export async function openOwnInbox(drop: Drop): Promise<Drop | null> {
 }
 
 /**
- * Shred a drop everywhere. The vault deletes the record and any R2 bytes, but
- * only for the holder of the owner token.
+ * Shred a drop's record (the PIN stops working). Only the holder of the owner
+ * token can. The file bytes stay on their relay until the relay deletes them.
  */
 export async function destroyDrop(drop: Drop): Promise<boolean> {
   // Past its fuse the PIN may already belong to someone else; the vault shreds it on its own.
@@ -283,7 +290,6 @@ const RELAY_HOSTS: Partial<Record<RelayHost, string[]>> = { tmpfiles: ["tmpfiles
 /** Same rule the vault applies to unlocked drops; locked ones only get checked here, after decrypting. */
 export function safeFile(f: FileMeta): boolean {
   if (!f || typeof f.fileUrl !== "string") return false;
-  if (f.host === "r2") return /^\/\.netlify\/functions\/r2\/get\?key=[^&]+$/.test(f.fileUrl);
   const hosts = RELAY_HOSTS[f.host];
   if (!hosts) return false;
   try {
@@ -423,13 +429,6 @@ function xhrUpload(
   });
 }
 
-/** Our own R2 bucket: resumable, and the only relay we actually control. */
-async function uploadToR2Relay(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
-  if (!(await r2Enabled())) throw new Error("r2-off");
-  const url = await uploadToR2(file, onBytes);
-  return { name: file.name, mime: file.type, size: file.size, fileUrl: url, host: "r2" };
-}
-
 /** tmpfiles.org: ≤100MB, 48h, but hands back a direct link. */
 async function uploadToTmpfiles(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
   const fd = new FormData();
@@ -465,14 +464,12 @@ async function uploadToLitterbox(file: File, onBytes?: ByteProgress): Promise<Fi
 /**
  * Relay one file. Only hosts that return a direct link: GoFile's landing page
  * served receivers redirecting ads and fake "run this in CMD" prompts.
- * Without R2 that caps a file at litterbox's 1 GB.
+ * That caps a file at litterbox's 1 GB.
  */
 export async function uploadFile(file: File, onBytes?: ByteProgress): Promise<FileMeta> {
-  // R2 first whenever it's configured: it resumes, and nothing else here does.
-  const chain =
-    file.size <= SMALL_FILE_MAX
-      ? [uploadToR2Relay, uploadToTmpfiles, uploadToLitterbox]
-      : [uploadToR2Relay, uploadToLitterbox];
+  if (BLOCKED_EXT.test(file.name) || isProgram(new Uint8Array(await file.slice(0, 4).arrayBuffer())))
+    throw new Error("blocked-type");
+  const chain = file.size <= SMALL_FILE_MAX ? [uploadToTmpfiles, uploadToLitterbox] : [uploadToLitterbox];
   let lastError: unknown;
   for (const relay of chain) {
     try {

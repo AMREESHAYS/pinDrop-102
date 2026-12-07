@@ -1,6 +1,6 @@
 {
   "name": "pindrop",
-  "description": "Seal notes, links and files up to 50 GB behind a 6-digit PIN.",
+  "description": "Seal notes, links and files behind a 6-digit PIN.",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -8,13 +8,12 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "esbuild src/lib/vault.ts src/lib/lock.ts --bundle --format=esm --outdir=.test-build --log-level=warning && node --test --experimental-test-module-mocks test_vault.mjs test_model.mjs test_r2.mjs test_lock.mjs",
+    "test": "esbuild src/lib/vault.ts src/lib/lock.ts --bundle --format=esm --outdir=.test-build --log-level=warning && node --test --experimental-test-module-mocks test_vault.mjs test_model.mjs test_lock.mjs",
     "pack": "./pack.sh",
     "dev:functions": "node dev-functions.mjs"
   },
   "dependencies": {
     "@netlify/blobs": "^11.1.4",
-    "aws4fetch": "^1.0.20",
     "qrcode-generator": "^2.0.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"

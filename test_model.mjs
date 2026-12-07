@@ -31,19 +31,26 @@ test("returns nothing for a note", () => {
 
 /* ---- relay routing: which host a file goes to, and how it comes back ---- */
 
-const { FILE_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, safeFile, parseHash } = V;
+const { RELAY_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, safeFile, parseHash, BLOCKED_EXT, isProgram } = V;
 const GB = 1024 ** 3;
 
-test("caps files at 50 GB", () => {
-  assert.equal(FILE_MAX, 50 * GB);
-  assert.ok(SMALL_FILE_MAX < FILE_MAX);
+test("a file caps at litterbox's 1 GB", () => {
+  assert.equal(RELAY_MAX, GB);
+  assert.ok(SMALL_FILE_MAX < RELAY_MAX);
 });
 
-test("a decrypted drop may only point at known relays or our R2", () => {
+test("programs and scripts are refused before upload", () => {
+  for (const n of ["setup.exe", "x.BAT", "invoice.pdf.js", "a.ps1", "b.hta"]) assert.ok(BLOCKED_EXT.test(n), n);
+  for (const n of ["photo.jpg", "notes.txt", "archive.zip", "song.mp3", "exe.pdf"]) assert.ok(!BLOCKED_EXT.test(n), n);
+  assert.ok(isProgram(Uint8Array.from([0x4d, 0x5a, 0x90, 0])));
+  assert.ok(!isProgram(Uint8Array.from([0x25, 0x50, 0x44, 0x46])), "a PDF is fine");
+});
+
+test("a decrypted drop may only point at known relays", () => {
   // Locked drops are only checked here, so this is the whole allow-list for them.
   assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://tmpfiles.org/dl/1/a.pdf" }), true);
   assert.equal(safeFile({ host: "litterbox", fileUrl: "https://litter.catbox.moe/x.zip" }), true);
-  assert.equal(safeFile({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=drops%2Fa%2Fb" }), true);
+  assert.equal(safeFile({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=drops%2Fa%2Fb" }), false);
   assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://evil.example/invoice.pdf" }), false);
   assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://tmpfiles.org.evil.example/a" }), false);
   assert.equal(safeFile({ host: "tmpfiles", fileUrl: "http://tmpfiles.org/dl/1/a" }), false);
@@ -63,5 +70,5 @@ test("never blob-downloads more than 100 MB", () => {
   // Buffering past this crashes the tab, so the threshold must not drift up
   // with the file cap.
   assert.equal(BLOB_DOWNLOAD_MAX, 100 * 1024 * 1024);
-  assert.ok(BLOB_DOWNLOAD_MAX < FILE_MAX);
+  assert.ok(BLOB_DOWNLOAD_MAX < RELAY_MAX);
 });

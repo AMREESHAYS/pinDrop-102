@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   buildShareLink,
-  FILE_MAX,
-  FILE_MAX_LABEL,
+  BLOCKED_EXT,
+  RELAY_MAX,
   dropFiles,
   formatBytes,
   type BatchProgress,
@@ -16,7 +16,6 @@ import {
   type FileMeta,
 } from "../lib/vault";
 import { PASSWORD_MIN } from "../lib/lock";
-import { r2Enabled, resumableBytes } from "../lib/r2";
 import { CopyButton, QrCode } from "./ui";
 import { IconDownload, IconFile, IconFlame, IconLink, IconNote, IconUpload, IconX } from "./icons";
 
@@ -76,10 +75,8 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   const usePassword = canLock && password.length > 0;
   const passwordShort = usePassword && password.length < PASSWORD_MIN;
   const burn = maxOpens === 1;
-  const [r2On, setR2On] = useState<boolean | null>(null);
-  useEffect(() => {
-    void r2Enabled().then(setR2On);
-  }, []);
+  const fileMax = RELAY_MAX;
+  const fileMaxLabel = formatBytes(fileMax);
   useEffect(() => {
     if (inboxTarget && tab === "inbox") setTab("note");
   }, [inboxTarget, tab]);
@@ -91,8 +88,6 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   const noteCount = note.length;
 
   const filesSize = useMemo(() => totalBytes(files), [files]);
-  /** bytes already banked by an interrupted run of the same file */
-  const resumable = useMemo(() => files.map((f) => resumableBytes(f)), [files]);
 
   const pct =
     phase === "uploading" && progress.bytes > 0
@@ -103,17 +98,22 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   const addFiles = (incoming: FileList | File[] | null | undefined) => {
     const list = Array.from(incoming || []);
     if (list.length === 0) return;
-    const tooBig = list.filter((f) => f.size > FILE_MAX);
-    const ok = list.filter((f) => f.size <= FILE_MAX);
+    const blocked = list.filter((f) => BLOCKED_EXT.test(f.name));
+    const tooBig = list.filter((f) => !BLOCKED_EXT.test(f.name) && f.size > fileMax);
+    const ok = list.filter((f) => !BLOCKED_EXT.test(f.name) && f.size <= fileMax);
     setFiles((prev) => {
       const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
       return [...prev, ...ok.filter((f) => !seen.has(`${f.name}:${f.size}`))];
     });
-    if (tooBig.length) {
+    if (blocked.length) {
+      onError(
+        `${blocked.map((f) => f.name).join(", ")}: programs and scripts can't be sent — zip them if you really need to.`
+      );
+    } else if (tooBig.length) {
       onError(
         tooBig.length === 1
-          ? `${tooBig[0].name} is ${formatBytes(tooBig[0].size)} — the relay caps at ${FILE_MAX_LABEL}.`
-          : `${tooBig.length} files exceed the ${FILE_MAX_LABEL} relay cap and were skipped.`
+          ? `${tooBig[0].name} is ${formatBytes(tooBig[0].size)} — files cap at ${fileMaxLabel}.`
+          : `${tooBig.length} files exceed the ${fileMaxLabel} cap and were skipped.`
       );
     }
   };
@@ -301,8 +301,8 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           {tab === "inbox" && (
             <p className="rounded-lg border border-dashed border-line bg-ink/40 p-4 text-sm leading-relaxed text-sage">
               Need something from someone? Open an inbox and give them the PIN. They type it on any PinDrop,
-              seal a note, link or files, and it lands here — readable by you alone, not by anyone else who
-              learns the PIN. One delivery per inbox.
+              seal a note, link or files, and it lands here. Once it's filled, PinDrop shows it only to you,
+              not to anyone else who learns the PIN. One delivery per inbox.
             </p>
           )}
           {tab === "note" && (
@@ -359,14 +359,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                           <div className="min-w-0">
                             <p className="truncate text-sm font-semibold text-fog">{f.name}</p>
                             <p className="font-mono text-[11px] text-sage">
-                              {formatBytes(f.size)} ·{" "}
-                              {resumable[i] > 0 ? (
-                                <span className="text-mint">
-                                  resumes at {Math.round((resumable[i] / f.size) * 100)}%
-                                </span>
-                              ) : (
-                                "relay-ready"
-                              )}
+                              {formatBytes(f.size)} · relay-ready
                             </p>
                           </div>
                         </div>
@@ -407,7 +400,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                   {files.length ? "Add more files" : "Drop files here or click to browse"}
                 </span>
                 <span className="text-center font-mono text-[11px] text-fern">
-                  any type · pick, drop or paste as many as you like · up to {FILE_MAX_LABEL} each
+                  any file except programs · pick, drop or paste as many as you like · up to {fileMaxLabel} each
                 </span>
               </button>
             </div>
@@ -507,9 +500,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
 
         {tab === "file" && (
           <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-[0.08em] text-fern">
-            {r2On
-              ? "UP TO 50 GB PER FILE, UPLOADED IN 8 MB PARTS THAT RESUME WHERE THEY STOPPED — CLOSE THE TAB MID-FILE AND RE-ADD IT LATER."
-              : "FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, KEPT 48H), LITTERBOX (≤1 GB, 72H). NO RESUME, AND THE FUSE IS CUT TO THE RELAY'S LIFETIME. THE RELAYS CAN READ WHAT YOU UPLOAD."}
+            FILES GO TO FREE THIRD-PARTY RELAYS: TMPFILES (≤100 MB, ASKED TO KEEP IT 48H) OR LITTERBOX (≤1 GB, ASKED FOR 72H). THE FUSE IS CUT TO THAT TIME. THE RELAYS CAN READ WHAT YOU UPLOAD AND MAY DELETE IT SOONER. AN INTERRUPTED UPLOAD STARTS OVER.
           </p>
         )}
 

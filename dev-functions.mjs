@@ -1,6 +1,6 @@
 // Local stand-in for Netlify Functions + Blobs, on the port vite.config.js
 // proxies /.netlify/functions to. Run next to `npm run dev`:  npm run dev:functions
-// Blobs persist under .netlify/dev-blobs. R2 stays off unless its env vars are set.
+// Blobs persist under .netlify/dev-blobs.
 import { createServer } from "node:http";
 import { BlobsServer } from "@netlify/blobs/server";
 
@@ -14,7 +14,6 @@ globalThis.netlifyBlobsContext = Buffer.from(
 
 const handlers = {
   vault: (await import("./netlify/functions/vault.mjs")).default,
-  r2: (await import("./netlify/functions/r2.mjs")).default,
 };
 
 const PORT = Number(process.env.FUNCTIONS_PORT) || 9101;
