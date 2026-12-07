@@ -6,6 +6,10 @@
   # @netlify/blobs 11 needs Node 22.12+; functions run on the build's Node version.
   NODE_VERSION = "22"
 
+# Blobs have no TTL: sweep expired drops and stale counters once a day.
+[functions."cleanup"]
+  schedule = "@daily"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

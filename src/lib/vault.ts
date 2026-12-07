@@ -17,19 +17,16 @@ import { r2Enabled, uploadToR2 } from "./r2";
 /** "inbox" is a PIN sealed empty, waiting for someone else to send into it. */
 export type DropType = "note" | "link" | "file" | "inbox";
 
-export type RelayHost = "tmpfiles" | "litterbox" | "gofile" | "r2";
+export type RelayHost = "tmpfiles" | "litterbox" | "r2";
 
 export interface FileMeta {
   name: string;
   mime: string;
   size: number;
-  /** direct link for tmpfiles/litterbox, a landing page for gofile */
+  /** direct link: a relay URL, or /.netlify/functions/r2/get?key=… */
   fileUrl: string;
   host: RelayHost;
 }
-
-/** gofile hands back a landing page, not a file — it can't be blob-downloaded. */
-export const isDirectLink = (f: FileMeta): boolean => f.host !== "gofile";
 
 export interface Drop {
   id: string;
@@ -254,12 +251,14 @@ export async function openOwnInbox(drop: Drop): Promise<Drop | null> {
  * Shred a drop everywhere. The vault deletes the record and any R2 bytes, but
  * only for the holder of the owner token.
  */
-export async function destroyDrop(drop: Drop): Promise<void> {
-  if (!drop.remote || !drop.owner) return;
+export async function destroyDrop(drop: Drop): Promise<boolean> {
+  // Past its fuse the PIN may already belong to someone else; the vault shreds it on its own.
+  if (!drop.remote || !drop.owner || isExpired(drop)) return true;
   try {
-    await timedFetch(`${API}/${drop.pin}`, { method: "DELETE", headers: { "X-Owner-Token": drop.owner } }, 8000);
+    const res = await timedFetch(`${API}/${drop.pin}`, { method: "DELETE", headers: { "X-Owner-Token": drop.owner } }, 8000);
+    return res.ok;
   } catch {
-    /* best effort — the fuse is the backstop */
+    return false;
   }
 }
 
@@ -278,14 +277,22 @@ export async function fetchOwnerStatus(drop: Drop): Promise<OwnerStatus> {
   }
 }
 
-const RELAYS: RelayHost[] = ["tmpfiles", "litterbox", "gofile", "r2"];
+/** Keep in step with RELAY_HOSTS in netlify/functions/vault.mjs. */
+const RELAY_HOSTS: Partial<Record<RelayHost, string[]>> = { tmpfiles: ["tmpfiles.org"], litterbox: ["catbox.moe"] };
 
 /** Same rule the vault applies to unlocked drops; locked ones only get checked here, after decrypting. */
-const safeFile = (f: FileMeta): boolean =>
-  !!f &&
-  typeof f.fileUrl === "string" &&
-  RELAYS.includes(f.host) &&
-  (f.host === "r2" ? f.fileUrl.startsWith("/.netlify/functions/r2/get?key=") : f.fileUrl.startsWith("https://"));
+export function safeFile(f: FileMeta): boolean {
+  if (!f || typeof f.fileUrl !== "string") return false;
+  if (f.host === "r2") return /^\/\.netlify\/functions\/r2\/get\?key=[^&]+$/.test(f.fileUrl);
+  const hosts = RELAY_HOSTS[f.host];
+  if (!hosts) return false;
+  try {
+    const u = new URL(f.fileUrl);
+    return u.protocol === "https:" && hosts.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
 
 function recordToDrop(raw: Record<string, unknown>): Drop {
   const list = Array.isArray(raw.files) ? (raw.files as FileMeta[]) : [];
@@ -339,7 +346,8 @@ export async function fetchDropByPin(
     }
     if (res.status === 410) return "expired";
     if (res.status === 409) return "filled";
-    if (!res.ok) return "none";
+    if (res.status === 404) return "none";
+    if (!res.ok) return "offline"; // busy or broken is not the same as a wrong PIN
     const raw = JSON.parse(await res.text()) as Record<string, unknown>;
     if (!raw || raw.pin !== pin) return "none";
     if (raw.type === "inbox" && raw.waiting) return { inbox: { pin, title: String(raw.title || "") } };
@@ -379,6 +387,9 @@ export type ByteProgress = (sent: number, total: number) => void;
  * POST a FormData with upload progress. fetch() cannot report bytes sent, and
  * a multi-gigabyte upload with no progress is indistinguishable from a hang.
  */
+/** No upload progress (or no reply after the last byte) for this long means the relay is gone. */
+const STALL_MS = 120_000;
+
 function xhrUpload(
   url: string,
   form: FormData,
@@ -389,17 +400,26 @@ function xhrUpload(
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
     xhr.timeout = timeoutMs; // 0 = no timeout; big files take as long as they take
+    // ...but a relay that stops taking bytes (or never answers) must not hang the seal button forever.
+    let stall = 0;
+    const arm = () => {
+      window.clearTimeout(stall);
+      stall = window.setTimeout(() => xhr.abort(), STALL_MS);
+    };
     xhr.upload.onprogress = (e) => {
+      arm();
       if (e.lengthComputable) onBytes?.(e.loaded, e.total);
     };
+    xhr.onloadend = () => window.clearTimeout(stall);
     xhr.onload = () =>
       xhr.status >= 200 && xhr.status < 300
         ? resolve(xhr.responseText)
         : reject(new Error(`http-${xhr.status}`));
     xhr.onerror = () => reject(new Error("network"));
     xhr.ontimeout = () => reject(new Error("timeout"));
-    xhr.onabort = () => reject(new Error("aborted"));
+    xhr.onabort = () => reject(new Error("stalled"));
     xhr.send(form);
+    arm();
   });
 }
 
@@ -503,93 +523,14 @@ export async function uploadFiles(
 
 /* --------------------------- share links --------------------------- */
 
-function b64encode(s: string): string {
-  const bytes = new TextEncoder().encode(s);
-  let bin = "";
-  bytes.forEach((b) => (bin += String.fromCharCode(b)));
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function b64decode(s: string): string {
-  const norm = s.replace(/-/g, "+").replace(/_/g, "/");
-  const bin = atob(norm);
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
-/** Self-contained link payload — the drop travels inside the URL itself. */
-export function encodeSelfContained(d: Drop): string | null {
-  // A URL that carries the content can't be burned, limited or expired.
-  if (d.type === "file" || d.burnAfterRead || d.maxOpens || d.expiresAt) return null;
-  try {
-    const json = JSON.stringify({
-      s: 1,
-      pin: d.pin,
-      type: d.type,
-      title: d.title,
-      createdAt: d.createdAt,
-      text: d.payload.text,
-      link: d.payload.link,
-    });
-    return b64encode(json);
-  } catch {
-    return null;
-  }
-}
-
-export function decodeSelfContained(payload: string): Drop | null {
-  try {
-    const o = JSON.parse(b64decode(payload)) as Record<string, unknown>;
-    if (o.s !== 1 || typeof o.pin !== "string") return null;
-    return {
-      id: `s-${o.pin}`,
-      pin: o.pin,
-      type: (o.type as DropType) || "note",
-      title: String(o.title || "Shared drop"),
-      createdAt: Number(o.createdAt) || Date.now(),
-      opens: 0,
-      payload: {
-        text: typeof o.text === "string" ? o.text : undefined,
-        link: typeof o.link === "string" ? o.link : undefined,
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
 const base = () => window.location.origin + window.location.pathname;
 
-export function buildShareLink(d: Drop): string {
-  if (d.remote) return `${base()}#/d/${d.pin}`;
-  const sc = encodeSelfContained(d);
-  if (sc) return `${base()}#/s/${sc}`;
-  return `${base()}#/d/${d.pin}`;
-}
+export const buildShareLink = (d: Drop): string => `${base()}#/d/${d.pin}`;
 
-export function buildOfflineLink(d: Drop): string | null {
-  const sc = encodeSelfContained(d);
-  return sc ? `${base()}#/s/${sc}` : null;
-}
-
-export type HashRoute =
-  | { kind: "autotype"; pin: string }
-  | { kind: "selfcontained"; drop: Drop };
-
-export function parseHash(hash: string): HashRoute | null {
-  const h = hash.replace(/^#\/?/, "");
-  if (!h) return null;
-  const parts = h.split("/");
-  // old share links: #/r/<bucket>/<pin>
-  if (parts[0] === "r" && parts[2] && /^\d{6}$/.test(parts[2])) {
-    return { kind: "autotype", pin: parts[2] };
-  }
-  if (parts[0] === "s" && parts[1]) {
-    const drop = decodeSelfContained(parts[1]);
-    if (drop) return { kind: "selfcontained", drop };
-  }
-  if (parts[0] === "d" && parts[1] && /^\d{6}$/.test(parts[1])) {
-    return { kind: "autotype", pin: parts[1] };
-  }
+/** The PIN a share link carries: #/d/<pin>, or the old #/r/<bucket>/<pin>. */
+export function parseHash(hash: string): string | null {
+  const parts = hash.replace(/^#\/?/, "").split("/");
+  if (parts[0] === "r" && /^\d{6}$/.test(parts[2] || "")) return parts[2];
+  if (parts[0] === "d" && /^\d{6}$/.test(parts[1] || "")) return parts[1];
   return null;
 }

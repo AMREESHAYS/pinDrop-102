@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  buildOfflineLink,
   buildShareLink,
   FILE_MAX,
   FILE_MAX_LABEL,
@@ -242,7 +241,6 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
 
   const sealedFiles = sealed ? dropFiles(sealed) : [];
   const shareLink = sealed ? buildShareLink(sealed) : "";
-  const offlineLink = sealed ? buildOfflineLink(sealed) : null;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_400px]">
@@ -646,13 +644,6 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                       SCAN WITH A PHONE CAMERA — IT OPENS THIS PINDROP AND TYPES THE PIN FOR YOU.
                     </p>
                   </div>
-                )}
-                {offlineLink && (
-                  <CopyButton
-                    text={offlineLink}
-                    label="COPY OFFLINE LINK — PAYLOAD RIDES IN THE URL"
-                    className="btn-ghost w-full"
-                  />
                 )}
               </div>
 

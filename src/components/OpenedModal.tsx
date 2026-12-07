@@ -3,7 +3,6 @@ import {
   BLOB_DOWNLOAD_MAX,
   dropFiles,
   formatBytes,
-  isDirectLink,
   totalBytes,
   TYPE_LABEL,
   type Drop,
@@ -23,7 +22,6 @@ const RELAY_LABEL: Record<FileMeta["host"], string> = {
   r2: "PinDrop storage",
   tmpfiles: "tmpfiles relay",
   litterbox: "litterbox relay",
-  gofile: "gofile relay",
 };
 
 function normalizeLink(l: string): string {
@@ -34,7 +32,6 @@ type DlState = "idle" | "busy" | "done" | "handed";
 
 /** Inline preview for media the browser can show safely: <img>/<video>/<audio> never run scripts. */
 function Preview({ file }: { file: FileMeta }) {
-  if (!isDirectLink(file)) return null;
   const mime = file.mime || "";
   const cls = "mt-3 max-h-64 w-full rounded-md bg-ink object-contain";
   if (mime.startsWith("image/")) return <img src={file.fileUrl} alt={file.name} loading="lazy" className={cls} />;
@@ -69,9 +66,8 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
   const download = async (file: FileMeta) => {
     if (dl[file.fileUrl] === "busy") return;
     // Blob-downloading reads the whole file into memory to keep its filename.
-    // That is fine for a small file and kills the tab for a large one, and a
-    // gofile URL is a landing page rather than the bytes.
-    if (!isDirectLink(file) || file.size > BLOB_DOWNLOAD_MAX) {
+    // That is fine for a small file and kills the tab for a large one.
+    if (file.size > BLOB_DOWNLOAD_MAX) {
       openInTab(file);
       return;
     }

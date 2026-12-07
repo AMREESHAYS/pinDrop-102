@@ -136,16 +136,12 @@ export default function App() {
     [toast]
   );
 
-  /* ------- share-link routing: #/d/pin · #/s/payload ------- */
+  /* ------- share-link routing: #/d/pin ------- */
   useEffect(() => {
     const handle = () => {
-      const route = parseHash(window.location.hash);
-      if (!route) return;
-      if (route.kind === "selfcontained") {
-        setOpened({ drop: route.drop, burned: false });
-        return;
-      }
-      setAutoPin(route.pin);
+      const pin = parseHash(window.location.hash);
+      if (!pin) return;
+      setAutoPin(pin);
       setAutoNonce((n) => n + 1);
       document.getElementById("terminal")?.scrollIntoView({ behavior: "smooth" });
     };
@@ -196,17 +192,18 @@ export default function App() {
           }
         }
       } catch (e) {
+        // Nothing was published, so there is no PIN to show; the form keeps its content for a retry.
         toast(
           "error",
           String(e).includes("429")
-            ? "Too many attempts from this network — sealed on this device only. Try again in a few minutes."
-            : "Cloud vault unreachable — sealed on this device only. Reseal later to publish."
+            ? "Too many attempts from this network — nothing was sent. Try again in a few minutes."
+            : "Couldn't reach the cloud vault — nothing was sent. Check your connection and press Seal again."
         );
-        drop = { ...drop, remote: undefined, owner: undefined };
+        return null;
       }
       if (!persist([drop, ...dropsRef.current])) return null;
       setSealed(drop);
-      if (drop.remote) toast("success", `Sealed & published. PIN ${drop.pin} now works on any device.`);
+      toast("success", `Sealed & published. PIN ${drop.pin} now works on any device.`);
       return drop;
     },
     [inboxTarget, persist, toast]
@@ -279,10 +276,14 @@ export default function App() {
   );
 
   const handleDelete = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const target = dropsRef.current.find((d) => d.id === id);
+      // Keep the owner token until the vault confirms, or a failed shred leaves a live drop nobody can kill.
+      if (target && !(await destroyDrop(target))) {
+        toast("error", "Couldn't shred it — the cloud vault didn't answer. Try again.");
+        return;
+      }
       persist(dropsRef.current.filter((d) => d.id !== id));
-      if (target) void destroyDrop(target);
       if (sealed?.id === id) setSealed(null);
       toast("info", "Drop shredded — its PIN is dead everywhere.");
     },
@@ -292,15 +293,18 @@ export default function App() {
   /* ------- owner status: who opened what, what arrived, which drops are gone ------- */
   useEffect(() => {
     let running = false;
-    const check = async () => {
+    const check = async (inboxesOnly = false) => {
       if (running) return;
       running = true;
       try {
-        const mine = dropsRef.current.filter((d) => d.remote && d.owner && !isExpired(d));
+        const mine = dropsRef.current.filter(
+          (d) => d.remote && d.owner && !isExpired(d) && (!inboxesOnly || d.type === "inbox")
+        );
         if (mine.length === 0) return;
-        const results = await Promise.all(mine.map(async (d) => [d, await fetchOwnerStatus(d)] as const));
         let next = dropsRef.current;
-        for (const [d, st] of results) {
+        // One at a time: parallel calls from one IP fight over the same guess counter.
+        for (const d of mine) {
+          const st = await fetchOwnerStatus(d);
           if (st === "offline") continue;
           if (st === "gone") {
             next = next.filter((x) => x.id !== d.id);
@@ -328,7 +332,7 @@ export default function App() {
     document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
       const waiting = dropsRef.current.some((d) => d.type === "inbox" && d.owner && !isExpired(d));
-      if (waiting && document.visibilityState === "visible") void check();
+      if (waiting && document.visibilityState === "visible") void check(true);
     }, 10_000);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);

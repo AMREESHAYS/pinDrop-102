@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 
 const stores = new Map(); // name -> Map<key, { value, etag }>
 let etags = 0;
+let lag = 0; // ms of random storage latency, so parallel requests really interleave
+const wait = () => (lag ? new Promise((r) => setTimeout(r, Math.random() * lag)) : undefined);
 mock.module("@netlify/blobs", {
   exports: {
     getStore: ({ name }) => {
@@ -17,10 +19,14 @@ mock.module("@netlify/blobs", {
         return o?.type === "json" ? JSON.parse(e.value) : e.value;
       };
       return {
-        get: async (k, o) => read(k, o),
-        getWithMetadata: async (k, o) =>
-          m.has(k) ? { data: read(k, o), etag: m.get(k).etag, metadata: {} } : null,
+        get: async (k, o) => (await wait(), read(k, o)),
+        getWithMetadata: async (k, o) => {
+          await wait();
+          return m.has(k) ? { data: read(k, o), etag: m.get(k).etag, metadata: {} } : null;
+        },
+        list: async () => ({ blobs: [...m].map(([key, e]) => ({ key, etag: e.etag })), directories: [] }),
         set: async (k, v, o = {}) => {
+          await wait();
           const cur = m.get(k);
           if (o.onlyIfNew && cur) return { modified: false };
           if (o.onlyIfMatch && cur?.etag !== o.onlyIfMatch) return { modified: false };
@@ -34,9 +40,10 @@ mock.module("@netlify/blobs", {
   },
 });
 
-const { default: handler, MISS_LIMIT, MAX_FUSE, cleanDrop } = await import(
+const { default: handler, MISS_LIMIT, CREATE_LIMIT, MAX_FUSE, cleanDrop, ipBucket } = await import(
   "./netlify/functions/vault.mjs"
 );
+const { sweep } = await import("./netlify/functions/cleanup.mjs");
 
 let ip = "10.0.0.1";
 const call = (path, init = {}) =>
@@ -49,6 +56,7 @@ const raw = (pin) => stores.get("pindrop")?.get(pin);
 beforeEach(() => {
   stores.clear();
   ip = "10.0.0.1";
+  lag = 0;
 });
 
 test("rejects non-6-digit pins", async () => {
@@ -153,6 +161,78 @@ test("wrong guesses lock the IP out, and only that IP", async () => {
   assert.equal((await call("888888")).status, 429, "even a right PIN is refused once locked");
   ip = "10.0.0.2";
   assert.equal((await call("888888")).status, 200);
+});
+
+test("parallel wrong guesses can't outrun the budget", async () => {
+  lag = 5;
+  const res = await Promise.all(Array.from({ length: 60 }, (_, i) => call(String(300000 + i))));
+  const misses = res.filter((r) => r.status === 404).length;
+  assert.ok(misses <= MISS_LIMIT, `${misses} misses got through`);
+  lag = 0;
+  assert.equal((await call("300100")).status, 429);
+});
+
+test("right answers don't spend the guess budget", async () => {
+  await seal("454545");
+  for (let i = 0; i < MISS_LIMIT * 2; i++) assert.equal((await call("454545")).status, 200);
+});
+
+test("IPv6 is budgeted per /64", async () => {
+  assert.equal(ipBucket("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+  assert.equal(ipBucket("2001:DB8:1:2::9%eth0"), "2001:db8:1:2::/64");
+  assert.equal(ipBucket("2001:db8::"), "2001:db8:0:0::/64");
+  assert.equal(ipBucket("::ffff:192.0.2.7"), "192.0.2.7");
+  assert.equal(ipBucket("192.0.2.7"), "192.0.2.7");
+  for (let i = 0; i < MISS_LIMIT; i++) {
+    ip = `2001:db8:1:2::${(i + 1).toString(16)}`;
+    assert.equal((await call(String(310000 + i))).status, 404);
+  }
+  ip = "2001:db8:1:2:ffff::1";
+  assert.equal((await call("310999")).status, 429, "a fresh address in the same /64 is still locked");
+  ip = "2001:db8:1:3::1";
+  assert.equal((await call("310999")).status, 404, "the next /64 is someone else");
+});
+
+test("one client can't squat the PIN space", async () => {
+  for (let i = 0; i < CREATE_LIMIT; i++) assert.equal((await seal(String(320000 + i))).status, 201);
+  assert.equal((await seal("329999")).status, 429);
+  ip = "10.0.0.3";
+  assert.equal((await seal("329999")).status, 201);
+});
+
+test("an expired PIN is reclaimed by the next seal, without costing a guess", async () => {
+  await seal("333333", { text: "old" });
+  const rec = JSON.parse(raw("333333").value);
+  raw("333333").value = JSON.stringify({ ...rec, expiresAt: Date.now() - 1 });
+  const res = await seal("333333", { text: "new" });
+  assert.equal(res.status, 201);
+  assert.equal((await (await call("333333")).json()).text, "new");
+  assert.equal(JSON.parse(stores.get("pindrop-limits").get("miss/10.0.0.1").value).n, 0);
+});
+
+test("an owner asking after a burned drop is not guessing", async () => {
+  const { owner } = await (await seal("343434", { burnAfterRead: true })).json();
+  assert.equal((await call("343434")).status, 200);
+  assert.equal((await call("343434")).status, 410, "the tombstone says gone, not unknown");
+  for (let i = 0; i <= MISS_LIMIT; i++) assert.equal((await call("343434/status", owned(owner))).status, 404);
+  assert.equal((await call("343435")).status, 404, "still not locked out");
+  assert.equal((await call("343434/status", owned("nope"))).status, 404);
+  assert.equal((await call("343434", { method: "DELETE", ...owned(owner) })).status, 200);
+  assert.equal(raw("343434"), undefined);
+});
+
+test("the daily sweep shreds expired drops and stale counters", async () => {
+  await seal("351111");
+  await seal("352222");
+  const rec = JSON.parse(raw("351111").value);
+  raw("351111").value = JSON.stringify({ ...rec, expiresAt: Date.now() - 1 });
+  stores.get("pindrop-limits").set("miss/10.9.9.9", { value: JSON.stringify({ w: 1, n: 5 }), etag: "old" });
+  const out = await sweep();
+  assert.equal(out.shredded, 1);
+  assert.equal(raw("351111"), undefined);
+  assert.ok(raw("352222"), "live drops stay");
+  assert.equal(stores.get("pindrop-limits").get("miss/10.9.9.9"), undefined);
+  assert.ok(stores.get("pindrop-limits").get("create/10.0.0.1"), "this window's counters stay");
 });
 
 test("a taken-PIN reply costs a guess, so POST can't enumerate", async () => {

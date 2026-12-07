@@ -1,8 +1,13 @@
 # Turning on resumable 50 GB uploads
 
-Without these four variables PinDrop still works — large files fall back to the
-free GoFile relay, which cannot resume. Set them and uploads go to your own R2
-bucket in 8 MB parts that pick up where they left off.
+> **Not yet.** `r2.mjs` still accepts `#` and `?` in object keys, which lets a
+> receiver overwrite a sender's file or get it served inline, and any drop can
+> point at any key. Fix those (step 3 of the upgrade plan) before setting these
+> variables on the live site.
+
+Without these four variables PinDrop still works — files fall back to the free
+tmpfiles and litterbox relays (up to 1 GB), which cannot resume. Set them and
+uploads go to your own R2 bucket in 8 MB parts that pick up where they left off.
 
 ## 1. Create the bucket
 
@@ -58,7 +63,7 @@ file back together; without it every upload fails at the last step.
 The upload endpoint is **unauthenticated by design** — no accounts is the whole
 premise of the app. That means anyone who finds the URL can push files into your
 bucket and you pay for the storage. There is a 50 GB per-file ceiling and keys
-are server-generated, but there is no rate limiting and no quota.
+are server-generated, but there is only a per-IP request rate limit and no quota.
 
 Worth adding before this gets shared widely:
 

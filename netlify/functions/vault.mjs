@@ -33,9 +33,12 @@ const MAX_OPENS = 100;
 const BODY_MAX = 1_000_000;
 const BOX_MAX = 900_000;
 
-/** Wrong guesses one IP gets per window before it is locked out. */
+/** Wrong guesses one IP (one /64 for IPv6) gets per window before it is locked out. */
 export const MISS_LIMIT = 20;
 const MISS_WINDOW = 10 * 60_000;
+/** New drops one IP may seal per window — stops one client squatting the PIN space. */
+export const CREATE_LIMIT = 20;
+const CREATE_WINDOW = HOUR;
 
 /** The free relays delete files on their own clock; a drop must not outlive its bytes. */
 const RELAY_TTL = { tmpfiles: 48 * HOUR, litterbox: 72 * HOUR };
@@ -72,18 +75,40 @@ const ownerMatches = (rec, token) => {
 
 const clientIp = (req, context) =>
   context?.ip || req.headers.get("x-nf-client-connection-ip") || "unknown";
-const ipKey = (ip) => `miss/${String(ip).replace(/[^A-Za-z0-9.]/g, "_")}`;
 
-async function missCount(ip) {
-  const rec = await limits().get(ipKey(ip), { type: "json" });
-  return rec && rec.w === Math.floor(Date.now() / MISS_WINDOW) ? rec.n : 0;
+/** IPv6 hands every home line a /64, so one address is not one client: budget the /64. */
+export function ipBucket(raw) {
+  const ip = String(raw).split("%")[0].toLowerCase();
+  if (!ip.includes(":")) return ip;
+  const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) return v4[1];
+  const [head, tail] = ip.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  return `${groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":")}::/64`;
 }
 
-// shortcut: read-modify-write, so parallel misses can undercount by a few; fine for a guess budget.
-async function addMiss(ip) {
-  const w = Math.floor(Date.now() / MISS_WINDOW);
-  const n = (await missCount(ip)) + 1;
-  await limits().set(ipKey(ip), JSON.stringify({ w, n }));
+const counterKey = (kind, ip) => `${kind}/${ipBucket(ip).replace(/[^A-Za-z0-9.]/g, "_")}`;
+
+/**
+ * Add delta to a windowed counter as one compare-and-swap, so parallel
+ * requests can't all read the same old count. Returns the new count, or
+ * Infinity when it couldn't land (fail closed).
+ */
+async function bump(kind, ip, delta, windowMs) {
+  const store = limits();
+  const key = counterKey(kind, ip);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, Math.random() * 15 * attempt)); // spread out racing writers
+    const w = Math.floor(Date.now() / windowMs);
+    const got = await store.getWithMetadata(key, { type: "json" });
+    const cur = got?.data?.w === w ? Number(got.data.n) || 0 : 0;
+    const n = Math.max(0, cur + delta);
+    const res = await store.set(key, JSON.stringify({ w, n }), got ? { onlyIfMatch: got.etag } : { onlyIfNew: true });
+    if (res.modified) return n;
+  }
+  return Infinity;
 }
 
 /* --------------------------- validation -------------------------- */
@@ -207,46 +232,50 @@ function cleanLocked(rec, locked, r2Keys) {
 }
 
 /** Records sealed before fuses were mandatory expire a week after creation. */
-const expiryOf = (rec) =>
+export const expiryOf = (rec) =>
   typeof rec.expiresAt === "number" ? rec.expiresAt : (Number(rec.createdAt) || 0) + MAX_FUSE;
 
-async function shred(pin, rec) {
-  await drops().delete(pin);
-  const keys = (Array.isArray(rec?.files) ? rec.files : [])
+const r2KeysOf = (rec) =>
+  (Array.isArray(rec?.files) ? rec.files : [])
     .filter((f) => f && f.host === "r2")
     .map((f) => String(f.fileUrl).match(/key=([^&]+)/)?.[1])
     .filter(Boolean)
     .map(decodeURIComponent)
     .concat(Array.isArray(rec?.r2Keys) ? rec.r2Keys : []);
-  await Promise.all(keys.map((k) => deleteR2Object(k).catch(() => {})));
+
+const deleteBytes = (rec) => Promise.all(r2KeysOf(rec).map((k) => deleteR2Object(k).catch(() => {})));
+
+export async function shred(pin, rec) {
+  await drops().delete(pin);
+  await deleteBytes(rec);
 }
 
 /** Locked drops: no proof shows the prompt (a right PIN isn't a miss); a wrong proof is a guess. */
-async function lockGate(rec, auth, ip) {
+async function lockGate(rec, auth, g) {
   if (!rec.locked) return null;
   if (auth == null) return json({ pin: rec.pin, type: rec.type, needsPassword: true, salt: rec.locked.salt }, 401);
   const ok = typeof auth === "string" && HEX(64).test(auth) && typeof rec.lockHash === "string" &&
     timingSafeEqual(Buffer.from(sha256(auth), "hex"), Buffer.from(rec.lockHash, "hex"));
   if (ok) return null;
-  await addMiss(ip);
+  g.miss = true;
   return json({ error: "wrong-password", needsPassword: true, salt: rec.locked.salt }, 401);
 }
 
 /* ----------------------------- routes ----------------------------- */
 
 /** Before it's filled an inbox only says "send here"; after, it opens for its owner alone. */
-async function openInbox(rec, token, ip) {
+async function openInbox(rec, token, g) {
   if (!rec.filled) {
     return json({ pin: rec.pin, type: "inbox", title: rec.title, expiresAt: expiryOf(rec), waiting: true });
   }
   if (!ownerMatches(rec, token)) {
-    await addMiss(ip);
+    g.miss = true;
     return fail(409, "filled");
   }
   return json({ ...publicView(rec), burned: false });
 }
 
-async function fillInbox(pin, req, ip) {
+async function fillInbox(pin, req, g) {
   const raw = await req.text();
   if (raw.length > BODY_MAX) return fail(413, "too-large");
   let body;
@@ -260,14 +289,14 @@ async function fillInbox(pin, req, ip) {
   if (typeof content === "string") return fail(400, content);
 
   const store = drops();
-  const got = await store.getWithMetadata(pin, { type: "json" }).catch(() => null);
+  const got = await store.getWithMetadata(pin, { type: "json" });
   const rec = got?.data;
   if (!rec || rec.pin !== pin) {
-    await addMiss(ip);
+    g.miss = true;
     return fail(404, "unknown");
   }
   if (!rec.inbox || rec.filled) {
-    await addMiss(ip);
+    g.miss = true;
     return fail(409, "not-an-open-inbox");
   }
   if (expiryOf(rec) <= Date.now()) {
@@ -292,47 +321,52 @@ async function fillInbox(pin, req, ip) {
   return json({ ok: true });
 }
 
-async function openDrop(pin, ip, token, auth) {
+async function openDrop(pin, g, token, auth) {
   const store = drops();
   // Compare-and-swap: if another reader changes the record between our read
   // and write, re-read and try again, so two readers can never both get the
   // "last" open of a burn-after-read drop.
   for (let attempt = 0; attempt < 4; attempt++) {
-    const got = await store.getWithMetadata(pin, { type: "json" }).catch(() => null);
+    const got = await store.getWithMetadata(pin, { type: "json" });
     const rec = got?.data;
+    if (rec?.burned) return fail(410, "gone");
     if (!rec || typeof rec !== "object" || rec.pin !== pin) {
-      if (rec?.burned) return fail(410, "gone");
-      await addMiss(ip);
+      g.miss = true;
       return fail(404, "unknown");
     }
     if (expiryOf(rec) <= Date.now()) {
       await shred(pin, rec);
       return fail(410, "expired");
     }
-    if (rec.inbox) return openInbox(rec, token, ip);
-    const gate = await lockGate(rec, auth, ip);
+    if (rec.inbox) return openInbox(rec, token, g);
+    const gate = await lockGate(rec, auth, g);
     if (gate) return gate;
 
     const opens = (Number(rec.opens) || 0) + 1;
     const last = !!rec.burnAfterRead || (!!rec.maxOpens && opens >= rec.maxOpens);
-    const next = last ? { burned: true, at: Date.now() } : { ...rec, opens };
+    // Burn kills the PIN, not the bytes: this reader still has to download them.
+    // The tombstone keeps the PIN and the R2 keys until the fuse, so the owner
+    // can still ask about it and the bytes are deleted on time.
+    const next = last
+      ? { burned: true, at: Date.now(), expiresAt: expiryOf(rec), ownerHash: rec.ownerHash, r2Keys: r2KeysOf(rec) }
+      : { ...rec, opens };
     const w = await store.set(pin, JSON.stringify(next), { onlyIfMatch: got.etag });
     if (!w.modified) continue;
-    // Burn kills the PIN, not the bytes: this reader still has to download them.
-    if (last) await store.delete(pin);
     return json({ ...publicView(rec), opens, burned: last });
   }
   return fail(503, "busy");
 }
 
-async function ownerStatus(pin, token, ip) {
-  const rec = await drops().get(pin, { type: "json" }).catch(() => null);
+async function ownerStatus(pin, token, g) {
+  const rec = await drops().get(pin, { type: "json" });
+  // An owner asking after their own burned drop is not guessing.
+  if (rec?.burned && ownerMatches(rec, token)) return fail(404, "gone");
   if (!rec || rec.burned || rec.pin !== pin) {
-    await addMiss(ip);
+    g.miss = true;
     return fail(404, "gone");
   }
   if (!ownerMatches(rec, token)) {
-    await addMiss(ip);
+    g.miss = true;
     return fail(403, "owner");
   }
   if (expiryOf(rec) <= Date.now()) {
@@ -347,7 +381,7 @@ async function ownerStatus(pin, token, ip) {
   });
 }
 
-async function createDrop(pin, req, ip) {
+async function createDrop(pin, req, g, ip) {
   const raw = await req.text();
   if (raw.length > BODY_MAX) return fail(413, "too-large");
   let body;
@@ -359,22 +393,37 @@ async function createDrop(pin, req, ip) {
   const rec = cleanDrop(pin, body);
   if (typeof rec === "string") return fail(400, rec);
 
+  if ((await bump("create", ip, 1, CREATE_WINDOW)) > CREATE_LIMIT) return fail(429, "too-many-drops");
+
   const owner = randomBytes(32).toString("hex");
   rec.ownerHash = sha256(owner);
-  const w = await drops().set(pin, JSON.stringify(rec), { onlyIfNew: true });
+  const store = drops();
+  const body2 = JSON.stringify(rec);
+  let w = await store.set(pin, body2, { onlyIfNew: true });
+  if (!w.modified) {
+    // An expired drop or tombstone still holds its PIN until someone reads it;
+    // reclaim it here instead of reporting the PIN as taken.
+    const got = await store.getWithMetadata(pin, { type: "json" });
+    if (!got) w = await store.set(pin, body2, { onlyIfNew: true });
+    else if (expiryOf(got.data) <= Date.now()) {
+      w = await store.set(pin, body2, { onlyIfMatch: got.etag });
+      if (w.modified) await deleteBytes(got.data);
+    }
+  }
   if (!w.modified) {
     // A taken PIN tells the caller a drop exists there — that's a guess like any other.
-    await addMiss(ip);
+    g.miss = true;
     return fail(409, "taken");
   }
   return json({ owner, expiresAt: rec.expiresAt }, 201);
 }
 
-async function destroy(pin, token, ip) {
-  const rec = await drops().get(pin, { type: "json" }).catch(() => null);
-  if (!rec || rec.burned) return json({ ok: true }); // already gone either way
+async function destroy(pin, token, g) {
+  const rec = await drops().get(pin, { type: "json" });
+  if (!rec) return json({ ok: true }); // already gone
   if (!ownerMatches(rec, token)) {
-    await addMiss(ip);
+    if (rec.burned) return json({ ok: true }); // a tombstone shows nothing; its fuse cleans it up
+    g.miss = true;
     return fail(403, "owner");
   }
   await shred(pin, rec);
@@ -389,14 +438,20 @@ export default async (req, context) => {
   if (!/^\d{6}$/.test(pin)) return fail(400, "bad-pin");
 
   const ip = clientIp(req, context);
-  if ((await missCount(ip)) >= MISS_LIMIT) return fail(429, "too-many-guesses");
   const token = req.headers.get("x-owner-token");
-
-  if (status && req.method === "GET") return ownerStatus(pin, token, ip);
-  if (status) return fail(405, "method");
-  if (req.method === "GET") return openDrop(pin, ip, token, req.headers.get("x-drop-auth"));
-  if (req.method === "POST") return createDrop(pin, req, ip);
-  if (req.method === "PUT") return fillInbox(pin, req, ip);
-  if (req.method === "DELETE") return destroy(pin, token, ip);
-  return fail(405, "method");
+  // Charge a guess before looking anything up, refund it unless the request
+  // turned out to be a wrong guess: parallel requests can't outrun the budget.
+  if ((await bump("miss", ip, 1, MISS_WINDOW)) > MISS_LIMIT) return fail(429, "too-many-guesses");
+  const g = { miss: false };
+  try {
+    if (status && req.method === "GET") return await ownerStatus(pin, token, g);
+    if (status) return fail(405, "method");
+    if (req.method === "GET") return await openDrop(pin, g, token, req.headers.get("x-drop-auth"));
+    if (req.method === "POST") return await createDrop(pin, req, g, ip);
+    if (req.method === "PUT") return await fillInbox(pin, req, g);
+    if (req.method === "DELETE") return await destroy(pin, token, g);
+    return fail(405, "method");
+  } finally {
+    if (!g.miss) await bump("miss", ip, -1, MISS_WINDOW);
+  }
 };

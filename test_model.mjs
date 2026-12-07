@@ -31,7 +31,7 @@ test("returns nothing for a note", () => {
 
 /* ---- relay routing: which host a file goes to, and how it comes back ---- */
 
-const { FILE_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, isDirectLink } = V;
+const { FILE_MAX, SMALL_FILE_MAX, BLOB_DOWNLOAD_MAX, safeFile, parseHash } = V;
 const GB = 1024 ** 3;
 
 test("caps files at 50 GB", () => {
@@ -39,10 +39,24 @@ test("caps files at 50 GB", () => {
   assert.ok(SMALL_FILE_MAX < FILE_MAX);
 });
 
-test("only gofile needs a landing page", () => {
-  assert.equal(isDirectLink({ host: "tmpfiles" }), true);
-  assert.equal(isDirectLink({ host: "litterbox" }), true);
-  assert.equal(isDirectLink({ host: "gofile" }), false);
+test("a decrypted drop may only point at known relays or our R2", () => {
+  // Locked drops are only checked here, so this is the whole allow-list for them.
+  assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://tmpfiles.org/dl/1/a.pdf" }), true);
+  assert.equal(safeFile({ host: "litterbox", fileUrl: "https://litter.catbox.moe/x.zip" }), true);
+  assert.equal(safeFile({ host: "r2", fileUrl: "/.netlify/functions/r2/get?key=drops%2Fa%2Fb" }), true);
+  assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://evil.example/invoice.pdf" }), false);
+  assert.equal(safeFile({ host: "tmpfiles", fileUrl: "https://tmpfiles.org.evil.example/a" }), false);
+  assert.equal(safeFile({ host: "tmpfiles", fileUrl: "http://tmpfiles.org/dl/1/a" }), false);
+  assert.equal(safeFile({ host: "gofile", fileUrl: "https://gofile.io/d/abc" }), false);
+  assert.equal(safeFile({ host: "r2", fileUrl: "https://evil.example/?key=x" }), false);
+});
+
+test("share links carry only a PIN", () => {
+  assert.equal(parseHash("#/d/123456"), "123456");
+  assert.equal(parseHash("#/r/global/654321"), "654321");
+  assert.equal(parseHash("#/s/eyJzIjoxfQ"), null, "self-contained links are gone");
+  assert.equal(parseHash("#/d/12345"), null);
+  assert.equal(parseHash(""), null);
 });
 
 test("never blob-downloads more than 100 MB", () => {

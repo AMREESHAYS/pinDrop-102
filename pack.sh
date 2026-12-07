@@ -7,7 +7,7 @@ npm run build
 rm -rf .deploy ../pinDrop-102.zip
 mkdir -p .deploy/netlify/functions
 cp -r dist/. .deploy/
-for fn in vault r2; do
+for fn in vault r2 cleanup; do
   npx esbuild "netlify/functions/$fn.mjs" \
     --bundle --platform=node --format=esm --target=node22 \
     --outfile=".deploy/netlify/functions/$fn.mjs" --log-level=warning
@@ -16,6 +16,9 @@ cat > .deploy/netlify.toml <<'TOML'
 # Manual (drag-and-drop) deploy — no build runs here.
 [functions]
   directory = "netlify/functions"
+
+[functions."cleanup"]
+  schedule = "@daily"
 
 [[redirects]]
   from = "/*"
