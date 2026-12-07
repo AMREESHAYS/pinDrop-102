@@ -113,7 +113,7 @@ export default function App() {
   const toast = useCallback((kind: ToastKind, msg: string) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t.slice(-3), { id, kind, msg }]);
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3400);
+    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
   }, []);
 
   const persist = useCallback(

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./fonts.css";
 
 @theme {
   --font-display: "Bricolage Grotesque", "Georgia", serif;
@@ -12,7 +13,8 @@
   --color-line: #24382a;
   --color-fog: #d9e7da;
   --color-sage: #8fa892;
-  --color-fern: #5f7a63;
+  --color-fern: #7a947e; /* ≥4.5:1 on ink, pine and moss */
+  --color-edge: #5f7a63; /* input borders: ≥3:1 on their background */
   --color-gold: #e9b44c;
   --color-brass: #f6ce7c;
   --color-mint: #7bc896;

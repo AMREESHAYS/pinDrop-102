@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { REPORT_URL } from "./About";
 import {
   BLOB_DOWNLOAD_MAX,
@@ -9,7 +9,7 @@ import {
   type Drop,
   type FileMeta,
 } from "../lib/vault";
-import { CopyButton } from "./ui";
+import { CopyButton, useDialogFocus } from "./ui";
 import { IconCheck, IconDownload, IconFile, IconFlame, IconLink, IconNote, IconX } from "./icons";
 
 interface Props {
@@ -44,6 +44,8 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
   const files = dropFiles(drop);
   const [dl, setDl] = useState<Record<string, DlState>>({});
   const [allBusy, setAllBusy] = useState(false);
+  const panel = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(panel);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,10 +118,12 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
       onClick={onClose}
       role="dialog"
       aria-modal="true"
-      aria-label={`Unlocked drop: ${drop.title}`}
+      aria-label={`Opened drop: ${drop.title}`}
     >
       <div
-        className="modal-in w-full max-w-lg rounded-xl border border-gold/40 bg-pine shadow-[0_40px_80px_-20px_rgba(0,0,0,0.8)]"
+        ref={panel}
+        tabIndex={-1}
+        className="modal-in w-full max-w-lg rounded-xl border border-gold/40 bg-pine shadow-[0_40px_80px_-20px_rgba(0,0,0,0.8)] focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* header */}
@@ -130,7 +134,7 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
             </span>
             <div className="min-w-0">
               <p className="font-mono text-[10px] font-bold tracking-[0.24em] text-mint">
-                UNLOCKED · PIN {drop.pin}
+                OPENED · PIN {drop.pin}
                 {via === "cloud" && <span className="ml-2 rounded bg-gold/15 px-1.5 py-0.5 text-[9px] text-brass">ONLINE</span>}
                 {via === "local" && <span className="ml-2 rounded bg-mint/15 px-1.5 py-0.5 text-[9px] text-mint">YOUR PREVIEW · NOT COUNTED</span>}
               </p>

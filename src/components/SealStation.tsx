@@ -327,7 +327,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
             onChange={(e) => setTitle(e.target.value.slice(0, 60))}
             disabled={busy}
             placeholder="e.g. WiFi password, grandma's recipe, the contract"
-            className="mt-1.5 w-full rounded-lg border border-line bg-ink/60 px-3.5 py-2.5 text-sm text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
+            className="mt-1.5 w-full rounded-lg border border-edge bg-ink/60 px-3.5 py-2.5 text-sm text-fog placeholder:text-fern focus:border-gold/60 focus:outline-none"
           />
         </label>
 
@@ -342,12 +342,13 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           {tab === "note" && (
             <div>
               <textarea
+                aria-label="Note"
                 value={note}
                 onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
                 disabled={busy}
                 rows={7}
                 placeholder="Type or paste a note: an address, a list, a code snippet…"
-                className="w-full resize-y rounded-lg border border-line bg-ink/60 px-3.5 py-3 text-sm leading-relaxed text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
+                className="w-full resize-y rounded-lg border border-edge bg-ink/60 px-3.5 py-3 text-sm leading-relaxed text-fog placeholder:text-fern focus:border-gold/60 focus:outline-none"
               />
               <p className={`mt-1 text-right font-mono text-[10px] tracking-wider ${noteCount > NOTE_MAX - 500 ? "text-gold" : "text-fern"}`}>
                 {noteCount.toLocaleString()} / {NOTE_MAX.toLocaleString()} CHARS
@@ -356,11 +357,13 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
           )}
           {tab === "link" && (
             <input
+              aria-label="Link"
+              type="url"
               value={link}
               onChange={(e) => setLink(e.target.value)}
               disabled={busy}
               placeholder="https://example.com/the-page"
-              className="w-full rounded-lg border border-line bg-ink/60 px-3.5 py-3 text-sm text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
+              className="w-full rounded-lg border border-edge bg-ink/60 px-3.5 py-3 text-sm text-fog placeholder:text-fern focus:border-gold/60 focus:outline-none"
             />
           )}
           {tab === "file" && (
@@ -460,7 +463,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               aria-describedby="pw-hint"
               aria-invalid={passwordShort || undefined}
               placeholder="Encrypts the drop in this browser — send it separately from the PIN"
-              className="mt-1.5 w-full rounded-lg border border-line bg-ink/60 px-3.5 py-2.5 text-sm text-fog placeholder:text-fern/70 focus:border-gold/60 focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-edge bg-ink/60 px-3.5 py-2.5 text-sm text-fog placeholder:text-fern focus:border-gold/60 focus:outline-none"
             />
             <span id="pw-hint" className={`mt-1 block font-mono text-[10px] tracking-wider ${passwordShort ? "text-ember" : "text-fern"}`}>
               {passwordShort

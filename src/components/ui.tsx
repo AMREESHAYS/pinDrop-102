@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import qrcode from "qrcode-generator";
 import { IconCheck, IconCopy } from "./icons";
 
@@ -53,6 +53,42 @@ export function Reveal({
       {children}
     </Tag>
   );
+}
+
+/* ---------- dialog focus ---------- */
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * For a modal dialog: move focus into it (unless something inside already has
+ * it), keep Tab inside it, and give focus back to where it was on close.
+ */
+export function useDialogFocus(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const before = document.activeElement as HTMLElement | null;
+    if (!el.contains(document.activeElement)) el.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      if (!items.length) return e.preventDefault();
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === el)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    el.addEventListener("keydown", onKey);
+    return () => {
+      el.removeEventListener("keydown", onKey);
+      before?.focus?.();
+    };
+  }, [ref]);
 }
 
 /* ---------- copy button ---------- */
@@ -116,7 +152,8 @@ export interface Toast {
 
 export function ToastHost({ toasts, dismiss }: { toasts: Toast[]; dismiss: (id: number) => void }) {
   return (
-    <div className="fixed bottom-5 right-5 z-[150] flex w-[calc(100vw-2.5rem)] max-w-sm flex-col gap-2">
+    // A live region that is always in the page, so screen readers announce each message.
+    <div role="status" aria-live="polite" className="fixed bottom-5 right-5 z-[150] flex w-[calc(100vw-2.5rem)] max-w-sm flex-col gap-2">
       {toasts.map((t) => (
         <button
           key={t.id}

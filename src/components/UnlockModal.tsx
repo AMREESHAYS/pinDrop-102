@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { IconKey, IconX } from "./icons";
+import { useDialogFocus } from "./ui";
 
 interface Props {
   pin: string;
@@ -10,6 +11,8 @@ interface Props {
 
 export function UnlockModal({ pin, onUnlock, onClose }: Props) {
   const [password, setPassword] = useState("");
+  const form = useRef<HTMLFormElement | null>(null);
+  useDialogFocus(form);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,6 +44,7 @@ export function UnlockModal({ pin, onUnlock, onClose }: Props) {
       aria-labelledby="unlock-title"
     >
       <form
+        ref={form}
         onSubmit={(e) => void submit(e)}
         onClick={(e) => e.stopPropagation()}
         className="modal-in w-full max-w-sm rounded-xl border border-gold/40 bg-pine p-5 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.8)]"
@@ -77,7 +81,7 @@ export function UnlockModal({ pin, onUnlock, onClose }: Props) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             disabled={busy}
-            className="w-full rounded-lg border border-line bg-ink/60 px-3.5 py-3 text-sm text-fog focus:border-gold/60 focus:outline-none"
+            className="w-full rounded-lg border border-edge bg-ink/60 px-3.5 py-3 text-sm text-fog focus:border-gold/60 focus:outline-none"
           />
         </label>
         <p role="alert" className="mt-2 min-h-[1.25rem] font-mono text-[11px] tracking-wide text-ember">

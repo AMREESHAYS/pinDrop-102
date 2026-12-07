@@ -96,11 +96,10 @@ export function About() {
           phone's share menu wait in the browser's cache only until the page picks them up.
         </p>
         <p>
-          <strong className="text-fog">Others who see your visit.</strong> Netlify hosts the site and handles every
-          request (<A href="https://www.netlify.com/privacy/">Netlify's privacy policy</A>). The page loads its fonts from
-          Google Fonts, so Google sees your IP address too (
-          <A href="https://policies.google.com/privacy">Google's privacy policy</A>). PinDrop itself sets no cookies and
-          has no ads or analytics.
+          <strong className="text-fog">Who else sees your visit.</strong> Netlify hosts the site and handles every
+          request (<A href="https://www.netlify.com/privacy/">Netlify's privacy policy</A>). Fonts are served by PinDrop
+          itself, not by Google. Sending or opening a drop with files connects your browser to the file host, which
+          sees your IP address. PinDrop sets no cookies and has no ads or analytics.
         </p>
       </Section>
 
