@@ -30,10 +30,23 @@ function normalizeLink(l: string): string {
 
 type DlState = "idle" | "busy" | "done" | "handed";
 
-/** Inline preview for media the browser can show safely: <img>/<video>/<audio> never run scripts. */
+/** Inline preview for media the browser can show safely: <img>/<video>/<audio> never run scripts.
+ *  Only on request: a drop from a stranger may hold something nobody should see by surprise. */
 function Preview({ file }: { file: FileMeta }) {
+  const [show, setShow] = useState(false);
   const mime = file.mime || "";
   const cls = "mt-3 max-h-64 w-full rounded-md bg-ink object-contain";
+  if (!/^(image|video|audio)\//.test(mime)) return null;
+  if (!show)
+    return (
+      <button
+        type="button"
+        onClick={() => setShow(true)}
+        className="mt-3 rounded-md border border-line px-3 py-1.5 font-mono text-[11px] font-bold tracking-wider text-sage transition-colors hover:border-gold/40"
+      >
+        SHOW PREVIEW
+      </button>
+    );
   if (mime.startsWith("image/")) return <img src={file.fileUrl} alt={file.name} loading="lazy" className={cls} />;
   if (mime.startsWith("video/")) return <video src={file.fileUrl} controls preload="metadata" className={cls} />;
   if (mime.startsWith("audio/")) return <audio src={file.fileUrl} controls preload="none" className="mt-3 w-full" />;

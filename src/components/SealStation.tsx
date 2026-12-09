@@ -86,6 +86,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
   const [progress, setProgress] = useState<BatchProgress>(NO_PROGRESS);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const lastUpload = useRef<{ files: File[]; at: number; uploaded: FileMeta[] } | null>(null);
   const receipt = useRef<HTMLDivElement | null>(null);
 
   const busy = phase !== "idle";
@@ -127,7 +128,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
     });
     if (blocked.length) {
       onError(
-        `${blocked.map((f) => f.name).join(", ")}: programs and scripts can't be sent.`
+        `${blocked.map((f) => f.name).join(", ")}: programs, scripts, installers, disk images, macro documents and web pages can't be sent.`
       );
     } else if (tooBig.length) {
       onError(
@@ -206,7 +207,13 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
 
     // 1 — relay the files first (the drop JSON only carries the URLs)
     let relayed: FileMeta[] | undefined;
-    if (tab === "file" && files.length) {
+    const prev = lastUpload.current;
+    // A retry after a failed publish reuses what already reached the file hosts. Only for a short
+    // while: the server cuts the drop's expiry to the host's 48/72h counted from now, not from the upload.
+    if (tab === "file" && prev && Date.now() - prev.at < 30 * 60_000 &&
+        prev.files.length === files.length && prev.files.every((f, i) => f === files[i])) {
+      relayed = prev.uploaded;
+    } else if (tab === "file" && files.length) {
       setPhase("uploading");
       setProgress({ done: 0, total: files.length, name: files[0].name, sent: 0, bytes: files[0].size });
       const ac = new AbortController();
@@ -236,6 +243,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
         return;
       }
       relayed = uploaded;
+      lastUpload.current = { files, at: Date.now(), uploaded };
     }
 
     const draft: Drop = {
@@ -270,6 +278,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
     try {
       const result = await seal(draft, usePassword ? password : undefined);
       if (result) {
+        lastUpload.current = null;
         setPassword("");
         setNote("");
         setLink("");
@@ -345,7 +354,8 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
             <p className="rounded-lg border border-dashed border-line bg-ink/40 p-4 text-sm leading-relaxed text-sage">
               Need something from someone? Open an inbox and give them the PIN. They type it on any PinDrop,
               send a note, link or files, and it lands here. Once it's filled, PinDrop shows it only to you,
-              not to anyone else who learns the PIN. One delivery per inbox.
+              not to anyone else who learns the PIN. One delivery per inbox, and whoever types the PIN first fills it,
+              so check with the sender that what arrives came from them.
             </p>
           )}
           {tab === "note" && (
@@ -446,7 +456,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                   {files.length ? "Add more files" : "Drop files here or click to browse"}
                 </span>
                 <span className="text-center font-mono text-[11px] text-fern">
-                  any file except programs · pick, drop or paste as many as you like · up to {fileMaxLabel} each
+                  any file except programs, web pages and disk images · pick, drop or paste as many as you like · up to {fileMaxLabel} each
                 </span>
               </button>
             </div>

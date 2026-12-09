@@ -83,8 +83,9 @@ export function About() {
         </p>
         <p>
           <strong className="text-fog">Your IP address.</strong> To limit PIN guessing and spam, PinDrop counts wrong
-          PINs and new drops per IP address (for IPv6, per /64 network). Each counter is stored under that address and
-          removed by the cleanup job once its 10-minute or 1-hour window has passed.
+          PINs and new drops per IP address (for IPv6, per /64 network), and wrong PINs per IPv6 /48 network and across
+          the whole site. Each counter is stored under that address (the site-wide one under no address) and removed by
+          the cleanup job once its 10-minute or 1-hour window has passed.
         </p>
         <p>
           <strong className="text-fog">Taken-down drops.</strong> When a drop is taken down for abuse, a copy of its

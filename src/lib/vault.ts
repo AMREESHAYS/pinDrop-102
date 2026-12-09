@@ -25,9 +25,10 @@ export interface FileMeta {
   host: RelayHost;
 }
 
-/** Windows programs and scripts — the payload of every "paste this into Run" scam. */
+/** Programs, scripts, installers, disk images, macro documents and web pages — what scams and
+ *  malware ship as. Keep in step with BLOCKED_EXT in netlify/functions/vault.mjs. */
 export const BLOCKED_EXT =
-  /\.(exe|msi|msix|msp|appx|appxbundle|bat|cmd|com|scr|pif|cpl|dll|sys|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|reg|jar)$/i;
+  /\.(exe|msi|msix|msp|appx|appxbundle|bat|cmd|com|scr|pif|cpl|dll|sys|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|reg|jar|sh|apk|xapk|dmg|pkg|deb|rpm|appimage|application|iso|img|vhd|vhdx|docm|xlsm|pptm|html|htm|xhtml|svg)$/i;
 
 /** PE ("MZ"), ELF, Mach-O or a shebang script, whatever the name says. */
 export function isProgram(b: Uint8Array): boolean {
@@ -180,7 +181,9 @@ async function timedFetch(url: string, init?: RequestInit, ms = 10000): Promise<
   const c = new AbortController();
   const t = window.setTimeout(() => c.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: c.signal });
+    const headers = new Headers(init?.headers);
+    headers.set("X-PinDrop", "1"); // the vault refuses requests without it (see vault.mjs)
+    return await fetch(url, { ...init, headers, signal: c.signal });
   } finally {
     window.clearTimeout(t);
   }

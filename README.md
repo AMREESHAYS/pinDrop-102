@@ -35,8 +35,8 @@ Drop something in, get a 6‑digit PIN. Whoever types the PIN on PinDrop opens i
 | **Fuse** | Every drop expires: 1 hour, 24 hours (default) or 7 days |
 | **Open limits** | Burn after 1 open, or stop after 5 or 25 opens, counted by the server |
 | **Owner status** | Drops you sealed update their open count, drop off your list once used up or deleted (expired ones stay, marked EXPIRED, until you delete them), and pull in what arrives in your inbox |
-| **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, then refused; at most 20 new drops per network per hour |
-| **Programs refused** | Windows programs and scripts (`.exe`, `.bat`, `.ps1`, `.js` and similar) and files that start like a program are not uploaded |
+| **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, 100 per IPv6 /48, and 500 across the whole site, then refused until the 10-minute window ends; a used-up or expired PIN counts as a wrong one; at most 20 new drops per network per hour. The vault refuses requests that lack the `X-PinDrop: 1` header PinDrop's page sends, so other websites can't make their visitors' browsers guess |
+| **Programs refused** | Programs, scripts, installers, disk images, macro documents and web pages (`.exe`, `.bat`, `.ps1`, `.js`, `.apk`, `.dmg`, `.iso`, `.docm`, `.html`, `.svg` and similar) and files that start like a program are not uploaded. The server also refuses those names, except in password-locked drops, whose file names it can't read. Archives such as `.zip` are not checked inside |
 | **Paste** | Paste a file, screenshot, link or text anywhere on the page; a pasted 6‑digit PIN goes to the PIN box |
 | **Cancel** | An upload can be cancelled, and the browser asks before you leave the page mid‑upload |
 | **About and reporting** | An About, terms and privacy page (`#/about`) says what is stored and for how long; Report links open a GitHub issue |
@@ -100,13 +100,13 @@ curl -X DELETE -H "X-Admin-Token: <your token>" https://<your-site>/.netlify/fun
 npm test
 ```
 
-49 tests, run with Node's built‑in test runner; the vault tests use an in‑memory stand‑in for Netlify Blobs. They cover owner tokens, create‑only sealing, burn and open limits under concurrent readers, the guess lockout (including parallel and IPv6 guessing), create limits, PIN reclaim and the daily sweep, field and file‑URL validation, fuses, inboxes, password locks, admin takedown, and the browser‑side drop model.
+54 tests, run with Node's built‑in test runner; the vault tests use an in‑memory stand‑in for Netlify Blobs. They cover owner tokens, create‑only sealing, burn and open limits under concurrent readers, the guess lockout (including parallel, IPv6 /64 and /48, and site-wide guessing, and used-up PINs costing a guess), refusing requests without PinDrop's header, create limits, PIN reclaim and the daily sweep, field and file‑URL validation, fuses, inboxes, password locks, admin takedown, and the browser‑side drop model.
 
 ---
 
 ## Security
 
-- **Without a password, the PIN is the only lock.** Six digits is a million combinations. The guess lockout is per network, so someone with many IP addresses can try more; every drop expiring within 7 days limits how long they have. Don't use it for real secrets.
+- **Without a password, the PIN is the only lock.** Six digits is a million combinations. The guess lockout is per network, with wider limits per IPv6 /48 and across the whole site. Someone with many networks can still try more than one network can, until the site-wide limit stops everyone, them included, for the rest of the 10 minutes; that also means a determined guesser can keep PinDrop from opening drops for everyone. Every drop expiring within 7 days limits how long they have. Don't use it for real secrets.
 - **A password locks the drop record, not the file bytes.** Note text, links, titles and file names and URLs are encrypted in the browser. The files themselves sit unencrypted on the relay, so the relay can read them. Lose the password and the drop can't be opened.
 - **The relays are third parties.** PinDrop doesn't run tmpfiles or litterbox. Whether they keep a file for the requested time, delete it sooner, or go down is up to them.
 - **Burn and shred remove the PIN, not the file.** Anyone who already opened the drop has the file URLs, which keep working until the relay deletes the file.

@@ -7,7 +7,7 @@ import { expiryOf, shred } from "./vault.mjs";
 /*  this an expired note stays stored and its PIN stays taken forever. */
 /* ------------------------------------------------------------------ */
 
-const WINDOWS = { miss: 10 * 60_000, create: 3600_000 };
+const WINDOWS = { miss: 10 * 60_000, miss48: 10 * 60_000, missall: 10 * 60_000, create: 3600_000 };
 
 export async function sweep(now = Date.now()) {
   const drops = getStore({ name: "pindrop", consistency: "strong" });

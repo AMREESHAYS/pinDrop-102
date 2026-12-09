@@ -13,7 +13,7 @@ const STATUS_LINE: Record<Status, { text: string; cls: string }> = {
   unknown: { text: "NO DROP WITH THAT PIN", cls: "text-ember" },
   expired: { text: "THAT DROP IS USED UP OR EXPIRED", cls: "text-gold" },
   offline: { text: "CAN'T REACH PINDROP — CHECK YOUR CONNECTION", cls: "text-ember" },
-  limited: { text: "TOO MANY WRONG PINS FROM THIS NETWORK — WAIT UP TO 10 MIN", cls: "text-ember" },
+  limited: { text: "TOO MANY WRONG PINS FROM THIS NETWORK OR ACROSS PINDROP — WAIT UP TO 10 MIN", cls: "text-ember" },
   inbox: { text: "THIS PIN IS AN INBOX — USE THE SEND FORM TO SEND INTO IT", cls: "text-mint" },
   filled: { text: "THAT INBOX ALREADY GOT ITS DELIVERY", cls: "text-gold" },
   locked: { text: "PASSWORD-LOCKED — ENTER THE PASSWORD", cls: "text-gold" },

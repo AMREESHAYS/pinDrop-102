@@ -157,7 +157,7 @@ export default function App() {
               : why.includes("410")
               ? "That inbox expired before you sent."
               : why.includes("429")
-              ? "Too many attempts from this network — try again in a few minutes."
+              ? "Too many wrong PINs from this network or across PinDrop — try again in a few minutes."
               : "Couldn't deliver — can't reach PinDrop. Check your connection."
           );
           return null;
@@ -188,7 +188,7 @@ export default function App() {
         toast(
           "error",
           String(e).includes("429")
-            ? "Too many attempts from this network — nothing was sent. Try again in a few minutes."
+            ? "Too many wrong PINs from this network or across PinDrop — nothing was sent. Try again in a few minutes."
             : "Couldn't reach PinDrop — nothing was sent. Check your connection and press Send again."
         );
         return null;
@@ -257,7 +257,7 @@ export default function App() {
         return null;
       }
       if (typeof res === "object" && "needsPassword" in res) return "Wrong password — that counted as a wrong guess.";
-      if (res === "limited") return "Too many wrong tries from this network — wait 10 minutes.";
+      if (res === "limited") return "Too many wrong PINs from this network or across PinDrop — wait up to 10 minutes.";
       if (res === "offline") return "Can't reach PinDrop — check your connection.";
       if (res === "corrupt") return "The password was right but the drop is damaged — it can't be decrypted.";
       setLocked(null);
@@ -407,7 +407,7 @@ export default function App() {
                   PINDROP // SEND WITH A 6-DIGIT PIN
                 </p>
                 <h1 className="mt-4 font-display text-[2.6rem] font-extrabold leading-[1.02] tracking-tight sm:text-6xl lg:text-[4.2rem]">
-                  Send anything.
+                  Send a note, link or file.
                   <br />
                   Share <span className="text-outline-gold">six digits.</span>
                 </h1>
@@ -529,7 +529,7 @@ export default function App() {
                 n: "03",
                 icon: <IconUnlock width={22} height={22} />,
                 title: "They open it",
-                body: "They go to PinDrop, type the six digits, and get the note, the link or the files — on any device, anywhere. A wrong PIN just shows an error; too many wrong PINs from one network get locked out for a while.",
+                body: "They go to PinDrop, type the six digits, and get the note, the link or the files — on any device, anywhere. A wrong PIN just shows an error; too many wrong PINs from one network, or across all of PinDrop, pause opening for up to 10 minutes.",
                 offset: "lg:pl-32",
               },
             ].map((row, i) => (

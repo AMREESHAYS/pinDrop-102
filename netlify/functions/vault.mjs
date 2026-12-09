@@ -1,6 +1,6 @@
 import { getStore } from "@netlify/blobs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { bump, clientIp } from "../lib/limits.mjs";
+import { bump, clientIp, peek } from "../lib/limits.mjs";
 
 /* ------------------------------------------------------------------ */
 /*  One global store keyed by PIN — any browser, any device, same six  */
@@ -39,6 +39,13 @@ const MISS_WINDOW = 10 * 60_000;
 /** New drops one IP may seal per window — stops one client squatting the PIN space. */
 export const CREATE_LIMIT = 20;
 const CREATE_WINDOW = HOUR;
+/** Wider nets for the same window: one free IPv6 tunnel is a whole /48 of /64s, and many
+ *  machines can guess at once. Past the site-wide one, everyone waits out the window. */
+export const NET_MISS_LIMIT = 100;
+export const SITE_MISS_LIMIT = 500;
+
+/** Checked here too, since a script can skip the page. Keep in step with src/lib/vault.ts. */
+const BLOCKED_EXT = /\.(exe|msi|msix|msp|appx|appxbundle|bat|cmd|com|scr|pif|cpl|dll|sys|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|lnk|reg|jar|sh|apk|xapk|dmg|pkg|deb|rpm|appimage|application|iso|img|vhd|vhdx|docm|xlsm|pptm|html|htm|xhtml|svg)$/i;
 
 /** The free relays delete files on their own clock; a drop must not outlive its bytes. */
 const RELAY_TTL = { tmpfiles: 48 * HOUR, litterbox: 72 * HOUR };
@@ -92,6 +99,7 @@ function cleanFile(f) {
   const size = Number(f.size);
   const url = str(f.fileUrl, 2048);
   if (!name || mime === null || !Number.isFinite(size) || size < 0 || !url) return null;
+  if (BLOCKED_EXT.test(name)) return null;
 
   if (!RELAY_HOSTS[f.host]) return null;
   let u;
@@ -239,6 +247,7 @@ async function fillInbox(pin, req, g) {
     return fail(409, "not-an-open-inbox");
   }
   if (expiryOf(rec) <= Date.now()) {
+    g.miss = true;
     await shred(pin);
     return fail(410, "expired");
   }
@@ -268,12 +277,17 @@ async function openDrop(pin, g, token, auth) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const got = await store.getWithMetadata(pin, { type: "json" });
     const rec = got?.data;
-    if (rec?.burned) return fail(410, "gone");
+    // A used-up or expired PIN costs a guess too, or guessers would learn for free which PINs were used.
+    if (rec?.burned) {
+      g.miss = true;
+      return fail(410, "gone");
+    }
     if (!rec || typeof rec !== "object" || rec.pin !== pin) {
       g.miss = true;
       return fail(404, "unknown");
     }
     if (expiryOf(rec) <= Date.now()) {
+      g.miss = true;
       await shred(pin);
       return fail(410, "expired");
     }
@@ -397,8 +411,17 @@ export default async (req, context) => {
     return adminOk(req) ? adminKill(pin) : fail(403, "admin");
   }
 
+  // Only PinDrop's own page sends this header. Another site can't make its visitors' browsers send
+  // it without a CORS preflight, which this function never approves, so it can't guess through them.
+  if (req.headers.get("x-pindrop") !== "1") return fail(403, "client");
+
   const ip = clientIp(req, context);
   const token = req.headers.get("x-owner-token");
+  const [net, site] = await Promise.all([
+    peek("miss48", ip, MISS_WINDOW, 48),
+    peek("missall", "all", MISS_WINDOW),
+  ]);
+  if (net >= NET_MISS_LIMIT || site >= SITE_MISS_LIMIT) return fail(429, "too-many-guesses");
   // Charge a guess before looking anything up, refund it unless the request
   // turned out to be a wrong guess: parallel requests can't outrun the budget.
   if ((await bump("miss", ip, 1, MISS_WINDOW)) > MISS_LIMIT) return fail(429, "too-many-guesses");
@@ -412,5 +435,6 @@ export default async (req, context) => {
     return fail(405, "method");
   } finally {
     if (!g.miss) await bump("miss", ip, -1, MISS_WINDOW);
+    else await Promise.all([bump("miss48", ip, 1, MISS_WINDOW, 48), bump("missall", "all", 1, MISS_WINDOW)]);
   }
 };

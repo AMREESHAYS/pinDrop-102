@@ -9,15 +9,16 @@ import { mockBlobs } from "./test_blobs.mjs";
 const blobs = mockBlobs(mock);
 const stores = blobs.stores;
 
-const { default: handler, MISS_LIMIT, CREATE_LIMIT, MAX_FUSE, cleanDrop } = await import(
+const { default: handler, MISS_LIMIT, NET_MISS_LIMIT, SITE_MISS_LIMIT, CREATE_LIMIT, MAX_FUSE, cleanDrop } = await import(
   "./netlify/functions/vault.mjs"
 );
 const { ipBucket } = await import("./netlify/lib/limits.mjs");
 const { sweep } = await import("./netlify/functions/cleanup.mjs");
 
 let ip = "10.0.0.1";
-const call = (path, init = {}) =>
-  handler(new Request(`https://x/.netlify/functions/vault/${path}`, init), { ip });
+// PinDrop's page sends X-PinDrop on every vault request; bare() leaves it off.
+const bare = (path, init = {}) => handler(new Request(`https://x/.netlify/functions/vault/${path}`, init), { ip });
+const call = (path, init = {}) => bare(path, { ...init, headers: { "x-pindrop": "1", ...init.headers } });
 const seal = (pin, obj) =>
   call(pin, { method: "POST", body: JSON.stringify({ type: "note", text: "hi", ...obj }) });
 const owned = (token) => ({ headers: { "x-owner-token": token } });
@@ -163,6 +164,44 @@ test("IPv6 is budgeted per /64", async () => {
   assert.equal((await call("310999")).status, 404, "the next /64 is someone else");
 });
 
+test("requests without PinDrop's header are refused before anything is read", async () => {
+  await seal("777777");
+  const counters = () => JSON.stringify([...(stores.get("pindrop-limits") ?? new Map())]);
+  const before = counters();
+  assert.equal((await bare("777777")).status, 403); // what another site's no-cors fetch looks like
+  assert.equal((await bare("777777", { method: "OPTIONS" })).status, 403); // so a CORS preflight never passes
+  assert.equal(counters(), before, "nothing was counted");
+  assert.equal((await call("777777")).status, 200, "the drop is untouched");
+});
+
+test("a whole IPv6 /48 shares a wider budget", async () => {
+  assert.equal(ipBucket("2001:db8:1:2::1", 48), "2001:db8:1::/48");
+  for (let i = 0; i < NET_MISS_LIMIT; i++) {
+    ip = `2001:db8:1:${(i + 1).toString(16)}::1`; // a fresh /64 every time
+    assert.equal((await call(String(330000 + i))).status, 404);
+  }
+  ip = "2001:db8:1:ffff::1";
+  assert.equal((await call("339999")).status, 429, "a fresh /64 in the same /48 is locked");
+  ip = "2001:db8:2:1::1";
+  assert.equal((await call("339999")).status, 404, "the next /48 is someone else");
+});
+
+test("past the site-wide limit everyone waits", async () => {
+  for (let i = 0; i < SITE_MISS_LIMIT; i++) {
+    ip = `10.${(i >> 8) & 255}.${i & 255}.1`; // a fresh IPv4 address every time
+    assert.equal((await call(String(340000 + i))).status, 404);
+  }
+  ip = "192.0.2.200";
+  assert.equal((await call("349999")).status, 429);
+});
+
+test("a used-up or expired PIN costs a guess, so it can't be found for free", async () => {
+  await seal("565600", { burnAfterRead: true });
+  assert.equal((await call("565600")).status, 200);
+  for (let i = 0; i < MISS_LIMIT; i++) assert.equal((await call("565600")).status, 410);
+  assert.equal((await call("565600")).status, 429);
+});
+
 test("one client can't squat the PIN space", async () => {
   for (let i = 0; i < CREATE_LIMIT; i++) assert.equal((await seal(String(320000 + i))).status, 201);
   assert.equal((await seal("329999")).status, 429);
@@ -241,6 +280,15 @@ test("file URLs must point at a known relay", () => {
   assert.equal(f({ host: "other", fileUrl: "https://tmpfiles.org/dl/1/a" }), "file");
   assert.equal(f({ host: "gofile", fileUrl: "https://gofile.io/d/abc" }), "file"); // ad-laden landing page
   assert.ok(f({ host: "tmpfiles", fileUrl: "https://tmpfiles.org/dl/1/a" }).files);
+});
+
+test("the server refuses program file names too, since a script can skip the page", () => {
+  const f = (name) => cleanDrop("1", { type: "file", files: [{ name, size: 1, host: "tmpfiles", fileUrl: "https://tmpfiles.org/dl/1/a" }] });
+  for (const name of ["setup.exe", "RUN.BAT", "app.apk", "disk.iso", "invoice.docm", "login.html", "x.svg"]) {
+    assert.equal(f(name), "file", name);
+  }
+  assert.ok(f("photo.jpg").files);
+  assert.ok(f("notes.zip").files);
 });
 
 test("a drop cannot outlive the relay holding its files", () => {
