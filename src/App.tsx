@@ -228,7 +228,7 @@ export default function App() {
       if (res === "limited") return { status: "limited" };
       if (res === "filled") return { status: "filled" };
       if (res === "expired") {
-        toast("info", "That drop has expired.");
+        toast("info", "That drop has expired or was already opened as many times as allowed.");
         return { status: "expired" };
       }
       if ("needsPassword" in res) {

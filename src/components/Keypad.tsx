@@ -11,7 +11,7 @@ const STATUS_LINE: Record<Status, { text: string; cls: string }> = {
   checking: { text: "LOOKING IT UP…", cls: "text-mint animate-pulse" },
   found: { text: "OPENED", cls: "text-mint" },
   unknown: { text: "NO DROP WITH THAT PIN", cls: "text-ember" },
-  expired: { text: "THAT DROP HAS EXPIRED", cls: "text-gold" },
+  expired: { text: "THAT DROP IS USED UP OR EXPIRED", cls: "text-gold" },
   offline: { text: "CAN'T REACH PINDROP — CHECK YOUR CONNECTION", cls: "text-ember" },
   limited: { text: "TOO MANY WRONG PINS FROM THIS NETWORK — WAIT UP TO 10 MIN", cls: "text-ember" },
   inbox: { text: "THIS PIN IS AN INBOX — USE THE SEND FORM TO SEND INTO IT", cls: "text-mint" },

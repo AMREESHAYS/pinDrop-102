@@ -84,6 +84,8 @@ export const totalBytes = (files: { size: number }[]): number =>
   files.reduce((n, f) => n + f.size, 0);
 
 export const NOTE_MAX = 12000;
+/** keep in step with MAX_FILES in vault.mjs */
+export const FILES_MAX = 500;
 /** litterbox is the biggest relay. */
 export const RELAY_MAX = 1024 * 1024 * 1024; // 1 GB
 /** above this tmpfiles refuses, so a file goes straight to litterbox */

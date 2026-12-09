@@ -49,7 +49,7 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !burned) onClose(); // a used-up drop is gone once closed: only the X closes it
     };
     window.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
@@ -57,7 +57,7 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = "";
     };
-  }, [onClose]);
+  }, [onClose, burned]);
 
   /** Hand the URL to the browser and let it stream to disk. */
   const openInTab = (file: FileMeta) => {
@@ -115,7 +115,7 @@ export function OpenedModal({ drop, burned, via, onClose }: Props) {
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center bg-ink/85 p-4 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={burned ? undefined : onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Opened drop: ${drop.title}`}

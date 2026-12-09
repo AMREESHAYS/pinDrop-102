@@ -4,6 +4,7 @@ import {
   BLOCKED_EXT,
   RELAY_MAX,
   dropFiles,
+  FILES_MAX,
   formatBytes,
   type BatchProgress,
   generatePin,
@@ -126,7 +127,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
     });
     if (blocked.length) {
       onError(
-        `${blocked.map((f) => f.name).join(", ")}: programs and scripts can't be sent — zip them if you really need to.`
+        `${blocked.map((f) => f.name).join(", ")}: programs and scripts can't be sent.`
       );
     } else if (tooBig.length) {
       onError(
@@ -195,6 +196,10 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
 
   const handleSeal = async () => {
     if (!ready || busy) return;
+    if (files.length > FILES_MAX && tab === "file") {
+      onError(`A drop can hold ${FILES_MAX} files at most — remove ${files.length - FILES_MAX}. Nothing was sent.`);
+      return;
+    }
     let pin = generatePin();
     let guard = 0;
     while (takenPins.has(pin) && guard++ < 8) pin = generatePin();
@@ -223,8 +228,12 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
         setPhase("idle");
         return;
       }
-      if (failed.length) {
-        onError(`Sent without ${failed.length} file${failed.length === 1 ? "" : "s"} the file hosts refused: ${failed.join(", ")}`);
+      // a missing file must be the sender's call, not a toast they may not see
+      if (failed.length && !window.confirm(`The file hosts refused ${failed.length} file${failed.length === 1 ? "" : "s"}: ${failed.join(", ")}.\n\nSend the drop without ${failed.length === 1 ? "it" : "them"}?`)) {
+        onError("Nothing was sent — no PIN was created.");
+        setPhase("idle");
+        setProgress(NO_PROGRESS);
+        return;
       }
       relayed = uploaded;
     }
@@ -469,7 +478,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               {passwordShort
                 ? `AT LEAST ${PASSWORD_MIN} CHARACTERS`
                 : usePassword
-                ? "PINDROP STORES ONLY THE ENCRYPTED VERSION. LOSE THE PASSWORD AND NOBODY CAN OPEN IT — NOT EVEN YOU, FROM ANOTHER DEVICE."
+                ? "PINDROP'S SERVER STORES ONLY THE ENCRYPTED VERSION; THIS BROWSER KEEPS A READABLE COPY UNDER YOUR DROPS. LOSE THE PASSWORD AND NOBODY CAN OPEN IT — NOT EVEN YOU, FROM ANOTHER DEVICE."
                 : "If left blank, anyone with the 6-digit PIN can view this drop."}
             </span>
             {usePassword && tab === "file" && (
@@ -596,7 +605,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
             {tab === "file" &&
               (usePassword
                 ? " The files themselves aren't encrypted: the third-party file hosts can read them."
-                : " Files go to third-party hosts that can read them, even with a password.")}
+                : " Files go to third-party hosts that can read them, password or not.")}
           </p>
         )}
 

@@ -31,10 +31,10 @@ Drop something in, get a 6‑digit PIN. Whoever types the PIN on PinDrop opens i
 | **Notes, links, files** | Notes up to 12 000 characters, http/https links, or up to 500 files per drop, each up to 1 GB |
 | **Receive mode** | Open an inbox PIN; someone else sends into it once, and after that only you can open it |
 | **Share link and QR code** | Both fill in the PIN; the drop opens only when the receiver taps Open, so a link preview or in‑app browser can't use up a one‑open drop |
-| **Password lock** | Optional. The drop is encrypted in your browser (PBKDF2‑SHA256, 600 000 iterations, then AES‑GCM); the vault stores only ciphertext. File bytes are not encrypted (see Security) |
+| **Password lock** | Optional. The drop is encrypted in your browser (PBKDF2‑SHA256, 600 000 iterations, then AES‑GCM); the vault stores the content only as ciphertext (the sender's own browser keeps a readable copy). File bytes are not encrypted (see Security) |
 | **Fuse** | Every drop expires: 1 hour, 24 hours (default) or 7 days |
 | **Open limits** | Burn after 1 open, or stop after 5 or 25 opens, counted by the server |
-| **Owner status** | Drops you sealed update their open count, drop off your list once burned, shredded or expired, and pull in what arrives in your inbox |
+| **Owner status** | Drops you sealed update their open count, drop off your list once used up or deleted (expired ones stay, marked EXPIRED, until you delete them), and pull in what arrives in your inbox |
 | **Guess lockout** | 20 wrong PINs per network (per /64 on IPv6) per 10 minutes, then refused; at most 20 new drops per network per hour |
 | **Programs refused** | Windows programs and scripts (`.exe`, `.bat`, `.ps1`, `.js` and similar) and files that start like a program are not uploaded |
 | **Paste** | Paste a file, screenshot, link or text anywhere on the page; a pasted 6‑digit PIN goes to the PIN box |

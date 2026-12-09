@@ -88,11 +88,13 @@ export function About() {
         </p>
         <p>
           <strong className="text-fog">Taken-down drops.</strong> When a drop is taken down for abuse, a copy of its
-          record is kept so it can be passed on to the authorities if needed.
+          record is kept so it can be passed on to the authorities if needed. That copy isn't deleted
+          automatically; it stays until PinDrop's operator deletes it by hand.
         </p>
         <p>
           <strong className="text-fog">In your browser.</strong> Drops you send are saved in this browser's local storage
-          (including their content and the secret to manage them) until you delete them. Files shared to PinDrop from a
+          (including their content, unencrypted even when you set a password, and the secret to manage them) until you
+          delete them, try to open one after it has expired, or PinDrop reports it gone. Files shared to PinDrop from a
           phone's share menu wait in the browser's cache only until the page picks them up.
         </p>
         <p>
