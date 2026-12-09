@@ -470,7 +470,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
                 ? `AT LEAST ${PASSWORD_MIN} CHARACTERS`
                 : usePassword
                 ? "PINDROP STORES ONLY THE ENCRYPTED VERSION. LOSE THE PASSWORD AND NOBODY CAN OPEN IT — NOT EVEN YOU, FROM ANOTHER DEVICE."
-                : "WITHOUT ONE, THE PIN ALONE OPENS IT."}
+                : "If left blank, anyone with the 6-digit PIN can view this drop."}
             </span>
             {usePassword && tab === "file" && (
               <span className="mt-1 block font-mono text-[10px] tracking-wider text-gold">
@@ -503,7 +503,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               ))}
             </div>
           </div>
-          <div>
+          <div className="sm:border-l sm:border-edge sm:pl-6">
             <p className="flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-[0.2em] text-fern">
               <IconFlame width={12} height={12} /> OPENS ALLOWED
             </p>
@@ -589,16 +589,14 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
         {tab !== "inbox" && (
           <p className="mt-5 rounded-lg border border-line bg-ink/40 p-3 text-sm leading-relaxed text-sage">
             {inboxTarget
-              ? "Only the inbox's owner can open this through PinDrop. It isn't encrypted"
+              ? "Only the inbox's owner can open this through PinDrop. It isn't encrypted."
               : usePassword
-              ? "Only someone with the PIN and the password can open this"
-              : "Anyone who has the PIN can open this. It isn't encrypted"}
-            {tab === "file"
-              ? usePassword
-                ? ", but the files themselves aren't encrypted: the third-party file hosts can read them."
-                : ", and files go to third-party hosts that can read them."
-              : "."}
-            {!usePassword && " Don't send passwords or anything private."}
+              ? "Only someone with the PIN and the password can open this."
+              : "Without a password, anyone with the PIN can read this content. Set a password above to encrypt sensitive notes."}
+            {tab === "file" &&
+              (usePassword
+                ? " The files themselves aren't encrypted: the third-party file hosts can read them."
+                : " Files go to third-party hosts that can read them, even with a password.")}
           </p>
         )}
 
@@ -622,7 +620,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
               : "SEND · WITH PASSWORD"
             : burn
             ? "SEND · ONE OPEN ONLY"
-            : "SEND · GET MY PIN"}
+            : "Create drop & get PIN"}
         </button>
       </div>
 
@@ -730,7 +728,7 @@ export function SealStation({ takenPins, seal, onError, sealed, onDismissReceipt
             </div>
           </div>
         ) : (
-          <div className="flex flex-1 flex-col justify-center rounded-xl border border-dashed border-line bg-pine/40 p-8 text-center">
+          <div className="rounded-xl border border-dashed border-line bg-pine/40 p-8 text-center lg:sticky lg:top-24">
             <p className="font-mono text-[11px] font-bold tracking-[0.26em] text-gold">NO RECEIPT YET</p>
             <p className="mx-auto mt-3 max-w-[30ch] text-sm leading-relaxed text-sage">
               Send something and your PIN shows up here, with a share link and a QR code.

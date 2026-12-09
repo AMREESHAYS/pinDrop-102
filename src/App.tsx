@@ -599,12 +599,10 @@ export default function App() {
                 Pin<span className="text-gold">Drop</span>
               </span>
             </div>
-            <p className="mt-3 max-w-[60ch] font-mono text-[10px] leading-relaxed tracking-[0.06em] text-fern">
-              HOW IT WORKS, HONESTLY: DROPS LIVE IN PINDROP'S STORE UNDER YOUR 6-DIGIT PIN — READABLE BY ANYONE
-              WHO KNOWS IT, AND NOT ENCRYPTED UNLESS YOU ADD A PASSWORD. WRONG GUESSES ARE LOCKED OUT PER NETWORK
-              AND EVERY DROP EXPIRES WITHIN 7 DAYS, BUT SIX DIGITS IS STILL ONLY A MILLION COMBINATIONS. FILES GO
-              TO FREE THIRD-PARTY RELAYS (TMPFILES / LITTERBOX) THAT CAN SEE THEM, PASSWORD OR NOT.
-              DON'T DROP REAL SECRETS.
+            <p className="mt-3 max-w-[60ch] text-xs leading-relaxed text-fern">
+              PinDrop uses 6-digit PINs and limits wrong guesses per network. Drops expire within 7 days. Without a
+              password a drop isn't encrypted; with one, the note, link and file names are encrypted in your browser.
+              Files themselves are never encrypted: they're stored on third-party file hosts that can read them.
             </p>
             <p className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
               <a href="#/about" className="text-sage underline-offset-4 hover:text-brass hover:underline">
